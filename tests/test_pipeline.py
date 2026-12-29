@@ -315,9 +315,12 @@ def test_hosted_answer_is_put_together_from_the_stream(server):
 
 
 def test_a_stuck_model_is_given_up_on(server):
-    model = HostedModel("x", "m", server.url, "k", limit_s=0.3)
+    model = HostedModel("x", "m", server.url, "k", start_s=0.3, limit_s=0.6)
     server.replies.append((200, [": keep-alive\n\n", 0.1] * 10))  # Alive but never answering.
-    with pytest.raises(ModelSlow, match="no complete answer"):
+    with pytest.raises(ModelSlow, match="no answer in time"):
+        model.ask("p")
+    server.replies.append((200, [event("a"), 0.1] * 10))  # Answering without end.
+    with pytest.raises(ModelSlow, match="no complete answer in time"):
         model.ask("p")
     server.replies.append((200, [1]))  # Nothing at all.
     with pytest.raises(ModelSlow):
@@ -328,6 +331,8 @@ def test_errors_are_sorted_into_temporary_and_final(server):
     model = HostedModel("x", "m", server.url, "k")
     for status, body, busy in [
         (429, "rate-limited upstream", True),
+        (429, '{"error": {"message": "Provider error", "code": 429, "metadata": {"raw": "m is busy"}}}', True),
+        (429, '{"error": {"message": "Rate limit exceeded: free-models-per-day"}}', False),
         (503, "overloaded", True),
         (429, "limit: free-models-per-day", False),
         (401, "bad key", False),
@@ -339,6 +344,8 @@ def test_errors_are_sorted_into_temporary_and_final(server):
         with pytest.raises(ModelError) as error:
             model.ask("p")
         assert isinstance(error.value, ModelBusy) is busy, body
+        if "m is busy" in body:
+            assert str(error.value) == "x: HTTP 429: m is busy"
 
 
 def test_official_report_is_summarised():

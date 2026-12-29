@@ -74,8 +74,8 @@ python scripts/run.py --model openrouter:MODEL_A:free openrouter:MODEL_B:free --
 ```
 
 Free models are often busy, and some accept a request and then go quiet. Answers
-are therefore streamed, a model that takes longer than five minutes is given up
-on, and with several models the next one steps in. Each model also starts some of
+are therefore streamed, and a model that does not start within two minutes or
+finish within ten is given up on. With several models the next one steps in. Each model also starts some of
 the candidates, so the patches come from different models. Reports record who
 wrote what.
 

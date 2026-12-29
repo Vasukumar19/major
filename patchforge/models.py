@@ -11,6 +11,7 @@ stuck, so without streaming a call could hang forever.
 """
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import logging
@@ -27,7 +28,6 @@ from typing import Protocol
 
 logger = logging.getLogger(__name__)
 
-SILENCE_S = 90  # Give up when nothing at all arrives for this long.
 
 
 class ModelError(RuntimeError):
@@ -58,11 +58,13 @@ class Model(Protocol):
 class HostedModel:
     """Any service with an OpenAI-compatible chat endpoint."""
 
-    def __init__(self, name: str, model: str, base_url: str, key: str, limit_s: float = 300):
+    def __init__(self, name: str, model: str, base_url: str, key: str, start_s: float = 120, limit_s: float = 600):
+        """The answer must begin within ``start_s`` and be complete within ``limit_s`` seconds."""
         self.name = name
         self.model = model
         self.url = f"{base_url.rstrip('/')}/chat/completions"
         self.key = key
+        self.start_s = start_s
         self.limit_s = limit_s
 
     def ask(self, prompt: str, system: str = "", max_tokens: int = 2048, temperature: float = 0.0, first: int = 0) -> Answer:
@@ -75,7 +77,7 @@ class HostedModel:
             "stream_options": {"include_usage": True},
         }
         text, usage, finish = [], {}, ""
-        for part in _stream(self.name, self.url, body, {"Authorization": f"Bearer {self.key}"}, self.limit_s):
+        for part in _stream(self.name, self.url, body, {"Authorization": f"Bearer {self.key}"}, self.start_s, self.limit_s):
             usage = part.get("usage") or usage
             for choice in part.get("choices") or []:
                 text.append((choice.get("delta") or {}).get("content") or "")
@@ -107,7 +109,7 @@ class OllamaModel:
             "options": {"num_ctx": self.num_ctx, "num_predict": max_tokens, "temperature": temperature},
         }
         text, last = [], {}
-        for last in _stream(self.name, self.url, body, {}, self.limit_s, silence_s=self.limit_s):
+        for last in _stream(self.name, self.url, body, {}, self.limit_s, self.limit_s):
             text.append((last.get("message") or {}).get("content") or "")
         return Answer("".join(text), self.name, int(last.get("prompt_eval_count") or 0),
                       int(last.get("eval_count") or 0), last.get("done_reason") == "length")
@@ -131,8 +133,11 @@ class ModelTeam:
             for model in self.models[turn:] + self.models[:turn]:
                 if slow[id(model)] >= 2:  # Every slow call uses up quota.
                     continue
+                started = time.monotonic()
                 try:
-                    return model.ask(prompt, system, max_tokens, temperature)
+                    answer = model.ask(prompt, system, max_tokens, temperature)
+                    logger.info("%s answered in %.0f s (%d tokens)", answer.model, time.monotonic() - started, answer.output_tokens)
+                    return answer
                 except ModelBusy as exc:
                     problem = exc
                     slow[id(model)] += isinstance(exc, ModelSlow)
@@ -185,16 +190,16 @@ def _messages(system: str, prompt: str) -> list[dict]:
     return [{"role": "system", "content": system}] * bool(system) + [{"role": "user", "content": prompt}]
 
 
-def _stream(name: str, url: str, body: dict, headers: dict, limit_s: float, silence_s: float = SILENCE_S) -> Iterator[dict]:
+def _stream(name: str, url: str, body: dict, headers: dict, start_s: float, limit_s: float) -> Iterator[dict]:
     """The JSON parts of a streamed answer, whether sent as events or as plain lines."""
     request = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", **headers})
-    deadline = time.monotonic() + limit_s
+    started = time.monotonic()
     parts = 0
     try:
-        with urllib.request.urlopen(request, timeout=min(silence_s, limit_s)) as response:
+        with urllib.request.urlopen(request, timeout=start_s) as response:
             for line in response:
-                if time.monotonic() > deadline:
-                    raise ModelSlow(f"{name}: no complete answer within {limit_s:.0f} s")
+                if time.monotonic() - started > (limit_s if parts else start_s):
+                    raise ModelSlow(f"{name}: {'no complete answer' if parts else 'no answer'} in time")
                 line = line.strip().removeprefix(b"data:").strip()
                 if not line.startswith(b"{"):  # Blank, "[DONE]" or a keep-alive comment.
                     continue
@@ -207,7 +212,7 @@ def _stream(name: str, url: str, body: dict, headers: dict, limit_s: float, sile
         detail = exc.read().decode(errors="replace")
         raise _failure(name, detail, exc.code) from exc
     except TimeoutError as exc:
-        raise ModelSlow(f"{name}: no answer, the connection went silent") from exc
+        raise ModelSlow(f"{name}: the connection went silent") from exc
     except (OSError, http.client.HTTPException, json.JSONDecodeError) as exc:
         reason = getattr(exc, "reason", exc)
         if isinstance(reason, TimeoutError):
@@ -219,11 +224,21 @@ def _stream(name: str, url: str, body: dict, headers: dict, limit_s: float, sile
 
 
 def _failure(name: str, detail: object, status: int = 0) -> ModelError:
+    """Sort an error into "try again later" and "will not work", with a short message."""
+    text = detail if isinstance(detail, str) else json.dumps(detail)
+    if isinstance(detail, str):
+        with contextlib.suppress(ValueError):
+            detail = json.loads(detail)
+    if isinstance(detail, dict):
+        detail = detail.get("error", detail)
+    reason = text
     if isinstance(detail, dict):
         code = detail.get("code")
-        status = code if isinstance(code, int) else status
-        detail = json.dumps(detail)
-    message = f"{name}: HTTP {status}: {str(detail)[:400]}"
-    daily = re.search(r"per[- ]?day|daily", str(detail), re.I)  # Waiting minutes cannot help.
-    temporary = status in (408, 409, 425, 429) or status >= 500 or status == 0
+        status = status or (code if isinstance(code, int) else 0)
+        metadata = detail.get("metadata")
+        raw = metadata.get("raw") if isinstance(metadata, dict) else None
+        reason = str(raw or detail.get("message") or text)
+    message = f"{name}: HTTP {status}: {' '.join(reason.split())[:200]}"
+    daily = re.search(r"per[- ]?day|daily", text, re.I)  # Waiting minutes cannot help.
+    temporary = status in (0, 408, 409, 425, 429) or status >= 500
     return ModelBusy(message) if temporary and not daily else ModelError(message)
