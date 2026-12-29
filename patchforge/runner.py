@@ -139,9 +139,9 @@ class Runner:
             report.notes.append("No test runner: patches are only checked for applying cleanly.")
         else:
             try:
-                logger.info("running existing tests on the original code")
+                logger.info("%s: running existing tests on the original code", task.instance_id)
                 baseline = self._baseline(tests, report)
-                logger.info("writing a test for the issue")
+                logger.info("%s: writing a test for the issue", task.instance_id)
                 issue_test = self._issue_test(tests, issue, finder, picks, report)
             except CheckError as exc:
                 report.notes.append(f"Tests could not be run: {exc}")
@@ -169,7 +169,7 @@ class Runner:
         def write(index: int, style: str, shown: list[str]) -> Candidate | None:
             if problems:
                 return None
-            logger.info("writing candidate %d of %d (%s)", index + 1, len(plan), style)
+            logger.info("%s: writing candidate %d of %d (%s)", report.instance_id, index + 1, len(plan), style)
             try:
                 return self._write(Candidate(index, style, shown), issue, finder, picks, report)
             except ModelError as exc:  # Typically a daily limit: still use what was written.
@@ -191,7 +191,7 @@ class Runner:
             best = choose(candidates)[0]
             if best is None or not best.feedback:
                 break
-            logger.info("trying to improve candidate %d", best.index + 1)
+            logger.info("%s: trying to improve candidate %d", report.instance_id, best.index + 1)
             again = Candidate(len(candidates), best.style, best.files_shown, revises=best.index)
             try:
                 candidates.append(self._write(again, issue, finder, picks, report, best))
@@ -336,7 +336,7 @@ class Runner:
             done[candidate.normalized] = candidate
             if candidate.broken_tests is not None or candidate.fixes_issue is not None:
                 continue  # Checked in an earlier round.
-            logger.info("testing candidate %d", candidate.index + 1)
+            logger.info("%s: testing candidate %d", report.instance_id, candidate.index + 1)
             try:
                 if baseline is not None:
                     broken = sorted(baseline - tests.run(candidate.changes, report.test_files).passed)

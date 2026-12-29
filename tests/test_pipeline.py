@@ -4,6 +4,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
@@ -471,56 +472,101 @@ def test_engine_does_not_import_the_scorer_or_the_old_engines():
     assert "patchforge.runner" in loaded and "score" not in loaded and "tasks" not in loaded
 
 
+class Clock:
+    """Time that passes only when somebody waits."""
+
+    def __init__(self):
+        self.now, self.slept = 1000.0, 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+        self.slept += seconds
+
+
 class Fake:
-    def __init__(self, name, *errors):
-        self.name, self.errors, self.calls = name, list(errors), 0
+    def __init__(self, name, *errors, took=0.0):
+        self.name, self.errors, self.took, self.calls, self.clock = name, list(errors), took, 0, None
 
     def ask(self, *args):
         self.calls += 1
+        self.clock.now += self.took
         if self.errors:
             raise self.errors.pop(0)
         return Answer("ok", self.name)
 
 
+def team_of(*models):
+    clock = Clock()
+    for model in models:
+        model.clock = clock
+    return ModelTeam(list(models), clock.sleep, clock), clock
+
+
 def test_team_uses_another_model_before_it_waits():
-    waits = []
-    a, b = Fake("a", ModelBusy("429"), ModelBusy("429")), Fake("b", ModelBusy("503"))
-    team = ModelTeam([a, b], sleep=waits.append)
-    assert team.ask("p").model == "b" and waits == [10]  # Both busy once; then b was free first.
+    team, clock = team_of(Fake("a", ModelBusy("429")), Fake("b"))
+    assert team.ask("p").model == "b" and clock.slept == 0
+    clock.now += 60
     assert [team.ask("p", first=n).model for n in range(3)] == ["a", "b", "a"]
 
 
-def test_team_drops_a_model_that_cannot_work_and_stops_asking_a_slow_one():
-    waits = []
-    bad, slow, good = Fake("bad", ModelError("401")), Fake("slow", *[ModelSlow("late")] * 9), Fake("good", *[ModelBusy("429")] * 3)
-    assert ModelTeam([bad, slow, good], sleep=waits.append).ask("p").model == "good"
-    assert (bad.calls, slow.calls, len(waits)) == (1, 1, 3)
+def test_a_busy_model_rests_longer_each_time_and_all_questions_know():
+    team, clock = team_of(Fake("only", *[ModelBusy("429")] * 4))
+    assert team.ask("p").model == "only" and clock.slept == 20 + 40 + 80 + 160
 
-    waits.clear()
-    with pytest.raises(ModelError, match="per-day"):
-        ModelTeam([Fake("a", ModelError("free-models-per-day"))], sleep=waits.append).ask("p")
-    with pytest.raises(ModelError, match="late"):
-        ModelTeam([Fake("a", *[ModelSlow("late")] * 9)], sleep=waits.append).ask("p")
-    assert waits == [10]
+    busy = Fake("busy", ModelBusy("503"))
+    team, clock = team_of(busy, Fake("other"))
+    assert [team.ask("p").model for _ in range(3)] == ["other"] * 3 and busy.calls == 1
+    clock.now += 20
+    assert team.ask("p").model == "busy"
 
 
-def test_team_remembers_a_slow_model_and_asks_it_only_after_waiting():
-    waits = []
-    slow, quick = Fake("slow", ModelSlow("late")), Fake("quick", ModelBusy("429"))
-    team = ModelTeam([slow, quick], sleep=waits.append)
-    assert team.ask("p").model == "quick" and (slow.calls, waits) == (1, [10])
-    quick.errors = [ModelBusy("429")] * 2
-    assert team.ask("p", first=1).model == "quick" and (slow.calls, waits) == (1, [10, 10, 30])
-    waits.clear()
-    quick.errors = [ModelBusy("429")] * 9
-    assert team.ask("p").model == "slow" and waits == [10, 30, 60]
+def test_a_model_rests_three_times_as_long_as_it_wasted():
+    slow = Fake("slow", ModelSlow("late"), took=120)
+    team, clock = team_of(slow, Fake("good"))
+    assert team.ask("p").model == "good" and slow.calls == 1
+    clock.now += 350
+    assert team.ask("p").model == "good" and slow.calls == 1
+    clock.now += 20
+    assert team.ask("p").model == "slow"
 
-    waits.clear()
-    team._rests_until.clear()  # Fifteen minutes later it is asked in its normal turn.
-    quick.errors, slow.errors = [], [ModelBusy("503"), ModelBusy("503")]
-    team._LATE_S = -1  # A refusal that took long also means rest.
-    assert team.ask("p").model == "quick" and slow.calls == 3
-    assert team.ask("p").model == "quick" and slow.calls == 3
+
+def test_team_gives_up_in_the_end():
+    bad, good = Fake("bad", ModelError("401")), Fake("good")
+    team, clock = team_of(bad, good)
+    assert [team.ask("p").model for _ in range(2)] == ["good"] * 2 and bad.calls == 1
+    for errors, calls, message in [
+        ([ModelError("free-models-per-day")], 1, "per-day"),  # Waiting cannot help.
+        ([ModelSlow("late")] * 9, 2, "late"),  # Every slow answer uses up quota.
+        ([ModelBusy("503")] * 99, 7, "503"),
+    ]:
+        model = Fake("a", *errors)
+        team, clock = team_of(model)
+        with pytest.raises(ModelError, match=message):
+            team.ask("p")
+        assert model.calls == calls and clock.slept <= 1800
+
+
+def test_after_a_failure_only_one_question_tries_a_model_again():
+    class Probed(Fake):
+        def ask(self, *args):
+            if self.calls == 1:
+                self.meanwhile = team.ask("another question").model
+            return super().ask(*args)
+
+    probed = Probed("probed", ModelBusy("503"))
+    team, clock = team_of(probed, Fake("other"))
+    assert team.ask("p").model == "other"
+    clock.now += 20
+    assert team.ask("p").model == "probed" and probed.meanwhile == "other"
+
+
+def test_many_threads_can_share_a_team():
+    team, _ = team_of(*[Fake(n, *[ModelBusy("503")] * 5) for n in "abc"])
+    with ThreadPoolExecutor(8) as pool:
+        assert list(pool.map(lambda n: team.ask("p", first=n).text, range(300))) == ["ok"] * 300
 
 
 def test_a_local_model_is_asked_one_question_at_a_time():

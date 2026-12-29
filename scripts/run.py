@@ -19,6 +19,8 @@ import argparse
 import logging
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict
 from pathlib import Path
 
@@ -27,7 +29,7 @@ sys.path.insert(0, str(ROOT))
 
 from dotenv import load_dotenv  # noqa: E402
 
-from patchforge.checks import DockerTestRunner, LocalTestRunner, TestRunner  # noqa: E402
+from patchforge.checks import DockerTestRunner, LocalTestRunner  # noqa: E402
 from patchforge.models import build_models, default_limits  # noqa: E402
 from patchforge.runner import Config, RepairTask, Report, Runner  # noqa: E402
 from patchforge.score import official_score  # noqa: E402
@@ -50,6 +52,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--score", action="store_true", help="run the official harness once on each final patch")
     parser.add_argument("--remove-images", action="store_true",
                         help="delete each task's Docker image afterwards (about 2.5 GB each) if this run downloaded it")
+    parser.add_argument("--at-once", type=int, default=1, metavar="TASKS",
+                        help="work on several tasks at the same time (default: 1; useful when hosted models answer slowly)")
     parser.add_argument("--candidates", type=int, default=Config.candidates)
     parser.add_argument("--num-ctx", type=int, help="context size in tokens (default: 8192 for ollama, else 65536)")
     parser.add_argument("--max-tokens", type=int, help="longest answer in tokens (default: 2048 for ollama, else 16384)")
@@ -58,8 +62,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dataset", default=LITE, help="Hugging Face name or local .jsonl file")
     parser.add_argument("--out", type=Path, default=ROOT / "results")
     args = parser.parse_args(argv)
-    if args.candidates < 1:
-        parser.error("--candidates must be at least 1")
+    if min(args.candidates, args.at_once) < 1:
+        parser.error("--candidates and --at-once must be at least 1")
     if args.repo and not args.issue:
         parser.error("--repo needs --issue")
     if args.repo and args.score:
@@ -84,31 +88,44 @@ def main(argv: list[str] | None = None) -> int:
 
     wanted = cohort() if args.cohort else args.instance
     rows = _rows(wanted, args.dataset)
-    reports = []
-    for instance_id in wanted:
+    one_clone = threading.Lock()
+
+    def work(instance_id: str) -> Report:
         docker = DockerTestRunner(DockerTestRunner.image_for(instance_id))
         remove = args.remove_images and not docker.has_image()
         report = Report.load(args.out, instance_id) if args.resume else None
         if report is None or not (report.complete and report.model == model_name and report.config == asdict(config)):
             task = RepairTask.from_row(rows[instance_id])
-            image_tests: TestRunner | None = None if args.no_tests else docker
-            snapshot = RepoSnapshot.from_git(ensure_history(task.repo, ROOT / "repos/history"), task.base_commit)
-            report = Runner(models, model_name, image_tests, config).run(task, snapshot)
-        path = report.save(args.out)  # Saved before scoring: the patch can no longer change.
-        if args.score and report.patch and (report.official or {"infra_failure": True})["infra_failure"]:
+            with one_clone:
+                history = ensure_history(task.repo, ROOT / "repos/history")
+            snapshot = RepoSnapshot.from_git(history, task.base_commit)
+            report = Runner(models, model_name, None if args.no_tests else docker, config).run(task, snapshot)
+        report.save(args.out)  # Saved before scoring: the patch can no longer change.
+        # Only a finished run is scored: one that is repeated later must not get a second chance.
+        if args.score and report.complete and report.patch and (report.official or {"infra_failure": True})["infra_failure"]:
             report.official = official_score(instance_id, report.patch, args.dataset, args.out / "harness")
             report.save(args.out)
         if remove:
             docker.remove_image()
-        _show(report, path)
-        reports.append(report)
-    if args.score:
-        solved = sum(1 for r in reports if (r.official or {}).get("resolved"))
-        unscored = sum(1 for r in reports if (r.official or {}).get("infra_failure"))
-        print(f"\nOfficially solved: {solved} of {len(reports)}")
-        if unscored:
-            print(f"Not scored, for the reason shown at each task: {unscored}. Fix that before using the number above.")
-    return 0 if all(r.patch for r in reports) else 1
+        return report
+
+    reports: dict[str, Report] = {}
+    failed = 0
+    summary = args.out / "summary.md"
+    with ThreadPoolExecutor(args.at_once) as pool:
+        jobs = {pool.submit(work, i): i for i in wanted}
+        for job in as_completed(jobs):
+            try:
+                report = reports[jobs[job]] = job.result()
+            except (OSError, ValueError, subprocess.CalledProcessError) as exc:  # The other tasks go on.
+                failed += 1
+                print(f"\n{jobs[job]}\n  could not be run: {exc}")
+                continue
+            _show(report, args.out / f"{report.instance_id}.json")
+            summary.write_text(_summary([reports[i] for i in wanted if i in reports], len(wanted), args.score), encoding="utf-8")
+    if reports:
+        print(f"\n{summary.read_text('utf-8')}\nSaved to {summary}")
+    return 0 if not failed and all(r.patch for r in reports.values()) else 1
 
 
 def _rows(wanted: list[str], dataset: str) -> dict[str, dict]:
@@ -119,6 +136,36 @@ def _rows(wanted: list[str], dataset: str) -> dict[str, dict]:
     if missing := sorted(set(wanted) - set(rows)):
         raise SystemExit(f"Not in {dataset}: {', '.join(missing)}")
     return rows
+
+
+def _outcome(report: Report) -> str:
+    if not report.complete:
+        return "unfinished"
+    if not report.patch:
+        return "no patch"
+    if report.official is None:
+        return "not scored"
+    if report.official["infra_failure"]:
+        return "cannot be scored here"
+    return "solved" if report.official["resolved"] else "not solved"
+
+
+def _summary(reports: list[Report], planned: int, scored: bool) -> str:
+    """The results so far as a table, ready for a report."""
+    lines = [f"Models: {reports[0].model}", "", "| Task | Result | Target tests | Other tests | Confidence | Model calls | Minutes |",
+             "|---|---|---|---|---|---|---|"]
+    for r in reports:
+        groups = [r.official[k] if r.official else None for k in ("fail_to_pass", "pass_to_pass")]
+        target, other = (f"{g['passed']}/{g['total']}" if g else "-" for g in groups)
+        lines.append(f"| {r.instance_id} | {_outcome(r)} | {target} | {other} | {r.confidence} | {r.model_calls} | {r.seconds / 60:.0f} |")
+    outcomes = [_outcome(r) for r in reports]
+    if scored:
+        lines += ["", f"Officially solved: {outcomes.count('solved')} of {len(reports)}"]
+        if unknown := outcomes.count("unfinished") + outcomes.count("cannot be scored here"):
+            lines.append(f"Without a result yet: {unknown}. Run the same command again with --resume.")
+    if len(reports) < planned:
+        lines.append(f"Tasks still to run: {planned - len(reports)}")
+    return "\n".join(lines) + "\n"
 
 
 def _show(report: Report, path: Path) -> None:

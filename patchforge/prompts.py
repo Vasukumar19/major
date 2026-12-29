@@ -104,7 +104,7 @@ def parse_picks(reply: str, finder: Finder, ranked: list[str], issue: str) -> li
     A name that does not exist in a real file stands for that file's best match.
     """
     picks: list[CodeUnit] = []
-    for path, name in re.findall(r"([\w./\\-]+\.py)\s*::\s*([\w.]+)", reply):
+    for path, name in re.findall(r"([\w./\\-]{1,200}\.py)\s*::\s*([\w.]+)", reply):
         path = path.replace("\\", "/").removeprefix("./")
         if path not in ranked:  # A shortened or lengthened path means the best match with that ending.
             matches = [p for p in ranked if p.endswith("/" + path) or path.endswith("/" + p)]
@@ -122,7 +122,7 @@ def parse_picks(reply: str, finder: Finder, ranked: list[str], issue: str) -> li
 def parse_paths(text: str, known: list[str]) -> list[str]:
     """The ``known`` files that a text names. A shortened path counts when only one file ends with it."""
     found: dict[str, None] = {}
-    for name in re.findall(r"[\w./\\-]+\.py\b", text):
+    for name in re.findall(r"[\w./\\-]{1,200}\.py\b", text):
         name = name.replace("\\", "/").removeprefix("./")
         matches = [name] if name in known else [p for p in known if p.endswith("/" + name)]
         if len(matches) == 1:

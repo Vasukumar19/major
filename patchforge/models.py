@@ -15,9 +15,11 @@ import contextlib
 import http.client
 import json
 import logging
+import math
 import os
 import re
 import socket
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -139,23 +141,27 @@ class OllamaModel:
 
 
 class ModelTeam:
-    """One or more models; when one is busy the next steps in, and waiting comes last.
+    """One or more models that cover for each other. Several threads may use one team.
 
-    A slow answer can cost ten minutes. A model that was slow therefore rests: it
-    is asked only when waiting for the quicker ones did not help. Several threads
-    may use one team.
+    A model that fails is left alone for a while: longer after each failure in a
+    row, and longer when the failed call took long. Refused calls can count against
+    a daily limit, so asking a busy model again and again would only waste it.
     """
 
-    _PATIENCE = 3  # Waits before a resting model is asked anyway.
-    _REST_S = 900.0
-    _LATE_S = 30.0  # Even "I am busy" is slow when it takes longer than this.
+    _FIRST_REST_S = 20.0  # Doubles with every failure in a row.
+    _LONGEST_REST_S = 600.0
+    _REST_PER_WASTED_S = 3.0
+    _GIVE_UP_S = 1800.0  # Without any answer to a question.
+    _POLL_S = 10.0
 
-    def __init__(self, models: list[Model], waits: tuple[float, ...] = (10, 30, 60, 120, 240),
-                 sleep: Callable[[float], None] = time.sleep):
+    def __init__(self, models: list[Model], sleep: Callable[[float], None] = time.sleep,
+                 clock: Callable[[], float] = time.monotonic):
         self.models = list(models)
-        self.waits = waits
         self.sleep = sleep
+        self.clock = clock
+        self._failures: Counter[int] = Counter()  # In a row, by model.
         self._rests_until: dict[int, float] = {}
+        self._lock = threading.Lock()
 
     @property
     def at_once(self) -> int:
@@ -166,36 +172,55 @@ class ModelTeam:
         """``first`` picks who is asked first, so several patches come from several models."""
         slow: Counter[int] = Counter()
         problem = ModelError("No model is left to ask.")
-        for waited, wait in enumerate((*self.waits, None)):
-            now = time.monotonic()
-            quick = [m for m in self.models if self._rests_until.get(id(m), 0) <= now]
-            turn = first % len(quick) if quick else 0
-            asked = quick[turn:] + quick[:turn]
-            if waited >= self._PATIENCE or not quick:
-                asked += [m for m in self.models if m not in quick]
-            for model in asked:
-                if slow[id(model)] >= 2:  # Every slow call uses up quota.
-                    continue
-                started = time.monotonic()
-                try:
-                    answer = model.ask(prompt, system, max_tokens, temperature)
-                    logger.info("%s answered in %.0f s (%d tokens)", answer.model, time.monotonic() - started, answer.output_tokens)
-                    return answer
-                except ModelBusy as exc:
-                    problem = exc
-                    slow[id(model)] += isinstance(exc, ModelSlow)
-                    if isinstance(exc, ModelSlow) or time.monotonic() - started > self._LATE_S:
-                        self._rests_until[id(model)] = time.monotonic() + self._REST_S
-                    logger.info("%s", exc)
-                except ModelError as exc:
-                    problem = exc
-                    self.models = [m for m in self.models if m is not model]
-                    logger.warning("Not asking this model again: %s", exc)
-            if wait is None or all(slow[id(m)] >= 2 for m in self.models):
-                break
-            logger.info("waiting %.0f s", wait)
-            self.sleep(wait)
+        give_up, waiting = self.clock() + self._GIVE_UP_S, False
+        while models := [m for m in self.models if slow[id(m)] < 2]:  # Every slow answer uses up quota.
+            model = self._take(models, first)
+            if model is None:
+                if self.clock() >= give_up:
+                    break
+                if not waiting:
+                    logger.info("every model is busy; waiting")
+                waiting = True
+                self.sleep(self._POLL_S)
+                continue
+            started = self.clock()
+            try:
+                answer = model.ask(prompt, system, max_tokens, temperature)
+            except ModelBusy as exc:
+                problem = exc
+                slow[id(model)] += isinstance(exc, ModelSlow)
+                logger.info("%s (not asked again for %.0f s)", exc, self._rest(model, self.clock() - started))
+            except ModelError as exc:
+                problem = exc
+                self.models = [m for m in self.models if m is not model]
+                logger.warning("Not asking this model again: %s", exc)
+            else:
+                with self._lock:
+                    self._failures[id(model)] = 0
+                    self._rests_until.pop(id(model), None)
+                logger.info("%s answered in %.0f s (%d tokens)", answer.model, self.clock() - started, answer.output_tokens)
+                return answer
         raise ModelError(str(problem)) from problem
+
+    def _take(self, models: list[Model], first: int) -> Model | None:
+        """A model that is not resting. After a failure only one thread at a time tries it again."""
+        with self._lock:
+            awake = [m for m in models if self._rests_until.get(id(m), 0.0) <= self.clock()]
+            if not awake:
+                return None
+            model = awake[first % len(awake)]
+            if self._failures[id(model)]:
+                self._rests_until[id(model)] = math.inf  # Until this call ends.
+            return model
+
+    def _rest(self, model: Model, took: float) -> float:
+        with self._lock:
+            if not self.clock() < self._rests_until.get(id(model), 0.0) < math.inf:
+                self._failures[id(model)] += 1  # Several threads refused at the same time are one failure.
+            rest = min(self._FIRST_REST_S * 2 ** (self._failures[id(model)] - 1), self._LONGEST_REST_S)
+            rest = max(rest, self._REST_PER_WASTED_S * took)
+            self._rests_until[id(model)] = self.clock() + rest
+            return rest
 
 
 def default_limits(names: list[str]) -> tuple[int, int]:
