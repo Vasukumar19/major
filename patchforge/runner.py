@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -102,6 +104,7 @@ class Runner:
         self.model_name = model_name
         self.tests = tests
         self.config = config or Config()
+        self._lock = threading.Lock()
 
     def run(self, task: RepairTask, snapshot: RepoSnapshot) -> Report:
         started = time.time()
@@ -145,16 +148,9 @@ class Runner:
                 tests = None
 
         # Write, check, choose
-        candidates: list[Candidate] = []
         plan = self._plan(picks, ranked)
-        finished = False
-        try:
-            for style, shown in plan:
-                logger.info("writing candidate %d of %d (%s)", len(candidates) + 1, len(plan), style)
-                candidates.append(self._write(Candidate(len(candidates), style, shown), issue, finder, picks, report))
-            finished = True
-        except ModelError as exc:  # Typically a daily limit: still use what was written.
-            report.notes.append(f"Only {len(candidates)} of {len(plan)} candidates were written. {exc}")
+        candidates = self._write_all(plan, issue, finder, picks, report)
+        finished = len(candidates) == len(plan)
         if tests is not None:
             self._check(tests, candidates, baseline, issue_test, report)
             if finished:
@@ -164,6 +160,29 @@ class Runner:
         if best:
             report.chosen, report.patch = best.index, best.diff
         return finished
+
+    def _write_all(self, plan: list[tuple[str, list[str]]], issue: str, finder: Finder, picks: list[CodeUnit],
+                   report: Report) -> list[Candidate]:
+        """Write the planned candidates, at the same time when several models share the work."""
+        problems: list[ModelError] = []
+
+        def write(index: int, style: str, shown: list[str]) -> Candidate | None:
+            if problems:
+                return None
+            logger.info("writing candidate %d of %d (%s)", index + 1, len(plan), style)
+            try:
+                return self._write(Candidate(index, style, shown), issue, finder, picks, report)
+            except ModelError as exc:  # Typically a daily limit: still use what was written.
+                problems.append(exc)
+                return None
+
+        with ThreadPoolExecutor(getattr(self.model, "at_once", 1)) as pool:
+            candidates = [c for c in pool.map(write, range(len(plan)), *zip(*plan, strict=True)) if c]
+        for index, candidate in enumerate(candidates):
+            candidate.index = index
+        if problems:
+            report.notes.append(f"Only {len(candidates)} of {len(plan)} candidates were written. {problems[0]}")
+        return candidates
 
     def _improve(self, tests: TestRunner, candidates: list[Candidate], baseline: frozenset[str] | None,
                  issue_test: dict[str, str] | None, issue: str, finder: Finder, picks: list[CodeUnit], report: Report) -> bool:
@@ -184,9 +203,10 @@ class Runner:
 
     def _ask(self, prompt: str, report: Report, temperature: float = 0.0, first: int = 0) -> Answer:
         answer = self.model.ask(prompt, prompts.SYSTEM, self.config.max_tokens, temperature, first)
-        report.model_calls += 1
-        report.input_tokens += answer.input_tokens
-        report.output_tokens += answer.output_tokens
+        with self._lock:
+            report.model_calls += 1
+            report.input_tokens += answer.input_tokens
+            report.output_tokens += answer.output_tokens
         if answer.cut_off:
             report.notes.append(f"An answer from {answer.model} was cut off at {self.config.max_tokens} tokens.")
         return answer

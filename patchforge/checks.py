@@ -91,11 +91,18 @@ class DockerTestRunner:
         """Download the image if needed, so that a download never counts as test time."""
         if self._ready:
             return
-        if self._docker(["image", "inspect", self.image], 60).returncode != 0:
+        if not self.has_image():
             pull = self._docker(["pull", "-q", self.image], self.pull_timeout_s)
             if pull.returncode != 0:
                 raise CheckError(f"Could not get the image {self.image}: {pull.stderr.decode(errors='replace').strip()[-400:]}")
         self._ready = True
+
+    def has_image(self) -> bool:
+        return self._docker(["image", "inspect", self.image], 60).returncode == 0
+
+    def remove_image(self) -> None:
+        self._docker(["rmi", self.image], 300)
+        self._ready = False
 
     def _docker(self, args: list[str], timeout_s: int) -> subprocess.CompletedProcess:
         try:

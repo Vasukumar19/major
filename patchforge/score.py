@@ -16,7 +16,24 @@ _EXTRA_TIME_S = 1800  # On top of the tests: loading the dataset and downloading
 
 
 def official_score(instance_id: str, patch: str, dataset: str, folder: str | Path, timeout_s: int = 900) -> dict:
-    """Run the harness once. ``infra_failure`` means there is no score, not that the patch is wrong."""
+    """The harness result for a patch. ``infra_failure`` means there is no score, not that the patch is wrong.
+
+    Some official tests need the internet or break as years pass. Then even the
+    benchmark's own fix fails, so "not solved" is only believed where that one passes.
+    """
+    result = _run_harness(instance_id, patch, dataset, folder, timeout_s)
+    if result["resolved"] or result["infra_failure"]:
+        return result
+    reference = _run_harness(instance_id, None, dataset, folder, timeout_s)
+    if reference["resolved"]:
+        return result
+    failed = reference["fail_to_pass"]["failed"] + reference["pass_to_pass"]["failed"]
+    why = f"it fails {len(failed)} tests, such as {failed[0]}" if failed else reference["error"]
+    return {**result, "infra_failure": True, "error": f"This computer cannot score the task: with the benchmark's own fix, {why}."}
+
+
+def _run_harness(instance_id: str, patch: str | None, dataset: str, folder: str | Path, timeout_s: int) -> dict:
+    """Score a patch, or the benchmark's own fix when ``patch`` is None."""
     run_id = f"patchforge-{uuid.uuid4().hex[:12]}"
     work = Path(folder).resolve() / run_id  # The harness writes its logs into the current folder.
     work.mkdir(parents=True)
@@ -26,7 +43,7 @@ def official_score(instance_id: str, patch: str, dataset: str, folder: str | Pat
     dataset = str(Path(dataset).resolve()) if Path(dataset).is_file() else dataset
     command = [
         sys.executable, "-m", "swebench.harness.run_evaluation", "--dataset_name", dataset,
-        "-p", str(predictions), "-i", instance_id, "--run_id", run_id, "--max_workers", "1", "--timeout", str(timeout_s),
+        "-p", "gold" if patch is None else str(predictions), "-i", instance_id, "--run_id", run_id, "--max_workers", "1", "--timeout", str(timeout_s),
     ]
     try:
         done = subprocess.run(command, cwd=work, env={**os.environ, "PYTHONUTF8": "1"}, capture_output=True,

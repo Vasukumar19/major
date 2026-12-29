@@ -48,6 +48,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="with --repo: run its tests, and tests the model writes, on this computer without isolation")
     parser.add_argument("--no-tests", action="store_true", help="do not run any tests (no Docker needed)")
     parser.add_argument("--score", action="store_true", help="run the official harness once on each final patch")
+    parser.add_argument("--remove-images", action="store_true",
+                        help="delete each task's Docker image afterwards (about 2.5 GB each) if this run downloaded it")
     parser.add_argument("--candidates", type=int, default=Config.candidates)
     parser.add_argument("--num-ctx", type=int, help="context size in tokens (default: 8192 for ollama, else 65536)")
     parser.add_argument("--max-tokens", type=int, help="longest answer in tokens (default: 2048 for ollama, else 16384)")
@@ -84,16 +86,20 @@ def main(argv: list[str] | None = None) -> int:
     rows = _rows(wanted, args.dataset)
     reports = []
     for instance_id in wanted:
+        docker = DockerTestRunner(DockerTestRunner.image_for(instance_id))
+        remove = args.remove_images and not docker.has_image()
         report = Report.load(args.out, instance_id) if args.resume else None
         if report is None or not (report.complete and report.model == model_name and report.config == asdict(config)):
             task = RepairTask.from_row(rows[instance_id])
-            image_tests: TestRunner | None = None if args.no_tests else DockerTestRunner(DockerTestRunner.image_for(instance_id))
+            image_tests: TestRunner | None = None if args.no_tests else docker
             snapshot = RepoSnapshot.from_git(ensure_history(task.repo, ROOT / "repos/history"), task.base_commit)
             report = Runner(models, model_name, image_tests, config).run(task, snapshot)
         path = report.save(args.out)  # Saved before scoring: the patch can no longer change.
         if args.score and report.patch and (report.official or {"infra_failure": True})["infra_failure"]:
             report.official = official_score(instance_id, report.patch, args.dataset, args.out / "harness")
             report.save(args.out)
+        if remove:
+            docker.remove_image()
         _show(report, path)
         reports.append(report)
     if args.score:
@@ -101,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
         unscored = sum(1 for r in reports if (r.official or {}).get("infra_failure"))
         print(f"\nOfficially solved: {solved} of {len(reports)}")
         if unscored:
-            print(f"Not scored because the harness itself failed: {unscored}. Fix that before using the number above.")
+            print(f"Not scored, for the reason shown at each task: {unscored}. Fix that before using the number above.")
     return 0 if all(r.patch for r in reports) else 1
 
 
@@ -129,7 +135,7 @@ def _show(report: Report, path: Path) -> None:
         print(f"  note          {note}")
     if official := report.official:
         if official["infra_failure"]:
-            print(f"  official      NOT SCORED, the harness failed: {official['error'].strip().splitlines()[-1][:200]}")
+            print(f"  official      NOT SCORED: {official['error'].strip().splitlines()[-1][:300]}")
         else:
             f2p, p2p = official["fail_to_pass"], official["pass_to_pass"]
             print(f"  official      {'SOLVED' if official['resolved'] else 'not solved'}, target tests "

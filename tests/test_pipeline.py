@@ -95,6 +95,21 @@ def test_failed_edit_is_explained_and_repaired(repo):
     assert "Did you mean these actual lines?" in model.prompts[-1] and OLD in model.prompts[-1]
 
 
+def test_several_models_write_at_the_same_time(repo):
+    class Together(ScriptedModel):
+        at_once = 3
+        meeting = threading.Barrier(3, timeout=20)  # Opens only when three calls wait at once.
+
+        def ask(self, prompt, *args, **kwargs):
+            if "List 1 to 5" not in prompt and "Write a pytest file" not in prompt:
+                self.meeting.wait()
+            return super().ask(prompt, *args, **kwargs)
+
+    report = run(repo, Together())
+    assert [c["index"] for c in report.candidates] == [0, 1, 2] and all(c["diff"] for c in report.candidates)
+    assert report.complete and report.model_calls == 5
+
+
 def test_every_candidate_sees_a_likely_file():
     runner = Runner(ScriptedModel(), "scripted")
     pick = CodeUnit("b.py", "f", 1, 2, "def f():")
@@ -416,6 +431,22 @@ def test_official_report_is_summarised():
     assert result["pass_to_pass"]["total"] == 1 and not result["resolved"] and not result["infra_failure"]
 
 
+def test_not_solved_is_only_believed_where_the_reference_fix_passes(monkeypatch):
+    from patchforge import score
+
+    def entry(resolved, failed=()):
+        return {**score.read_report({"resolved": resolved}), "fail_to_pass": {"passed": 0, "total": 1, "failed": list(failed)}}
+
+    def result(patch, reference):
+        monkeypatch.setattr(score, "_run_harness", lambda i, p, *rest: reference if p is None else patch)
+        return score.official_score("task", "diff", "data", "folder")
+
+    assert result(entry(True), None)["resolved"]
+    assert not result(entry(False, ["t"]), entry(True))["infra_failure"]
+    offline = result(entry(False, ["t"]), entry(False, ["needs_internet"]))
+    assert offline["infra_failure"] and "needs_internet" in offline["error"]
+
+
 def test_engine_does_not_import_the_scorer_or_the_old_engines():
     code = "import sys, patchforge.runner; print([m for m in sys.modules if m.startswith('patchforge.')])"
     loaded = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
@@ -465,6 +496,18 @@ def test_team_remembers_a_slow_model_and_asks_it_only_after_waiting():
     waits.clear()
     quick.errors = [ModelBusy("429")] * 9
     assert team.ask("p").model == "slow" and waits == [10, 30, 60]
+
+    waits.clear()
+    team._rests_until.clear()  # Fifteen minutes later it is asked in its normal turn.
+    quick.errors, slow.errors = [], [ModelBusy("503"), ModelBusy("503")]
+    team._LATE_S = -1  # A refusal that took long also means rest.
+    assert team.ask("p").model == "quick" and slow.calls == 3
+    assert team.ask("p").model == "quick" and slow.calls == 3
+
+
+def test_a_local_model_is_asked_one_question_at_a_time():
+    assert ModelTeam([Fake("a"), Fake("b")]).at_once == 2
+    assert build_models(["ollama:m", "ollama:n"], 8192).at_once == 1
 
 
 def test_unknown_model_names_are_rejected():

@@ -141,29 +141,38 @@ class OllamaModel:
 class ModelTeam:
     """One or more models; when one is busy the next steps in, and waiting comes last.
 
-    A slow answer can cost ten minutes. A model that was slow once is therefore
-    asked again only when waiting for the quicker ones did not help.
+    A slow answer can cost ten minutes. A model that was slow therefore rests: it
+    is asked only when waiting for the quicker ones did not help. Several threads
+    may use one team.
     """
 
-    _PATIENCE = 3  # Waits before a slow model gets another chance.
+    _PATIENCE = 3  # Waits before a resting model is asked anyway.
+    _REST_S = 900.0
+    _LATE_S = 30.0  # Even "I am busy" is slow when it takes longer than this.
 
     def __init__(self, models: list[Model], waits: tuple[float, ...] = (10, 30, 60, 120, 240),
                  sleep: Callable[[float], None] = time.sleep):
         self.models = list(models)
         self.waits = waits
         self.sleep = sleep
-        self.slow_ids: set[int] = set()  # Kept for the whole run.
+        self._rests_until: dict[int, float] = {}
+
+    @property
+    def at_once(self) -> int:
+        """How many questions to ask at the same time: one per hosted model. A local model needs the whole computer."""
+        return 1 if any(isinstance(m, OllamaModel) for m in self.models) else max(1, len(self.models))
 
     def ask(self, prompt: str, system: str = "", max_tokens: int = 2048, temperature: float = 0.0, first: int = 0) -> Answer:
         """``first`` picks who is asked first, so several patches come from several models."""
         slow: Counter[int] = Counter()
         problem = ModelError("No model is left to ask.")
         for waited, wait in enumerate((*self.waits, None)):
-            quick = [m for m in self.models if id(m) not in self.slow_ids]
+            now = time.monotonic()
+            quick = [m for m in self.models if self._rests_until.get(id(m), 0) <= now]
             turn = first % len(quick) if quick else 0
             asked = quick[turn:] + quick[:turn]
             if waited >= self._PATIENCE or not quick:
-                asked += [m for m in self.models if id(m) in self.slow_ids]
+                asked += [m for m in self.models if m not in quick]
             for model in asked:
                 if slow[id(model)] >= 2:  # Every slow call uses up quota.
                     continue
@@ -174,13 +183,13 @@ class ModelTeam:
                     return answer
                 except ModelBusy as exc:
                     problem = exc
-                    if isinstance(exc, ModelSlow):
-                        slow[id(model)] += 1
-                        self.slow_ids.add(id(model))
+                    slow[id(model)] += isinstance(exc, ModelSlow)
+                    if isinstance(exc, ModelSlow) or time.monotonic() - started > self._LATE_S:
+                        self._rests_until[id(model)] = time.monotonic() + self._REST_S
                     logger.info("%s", exc)
                 except ModelError as exc:
                     problem = exc
-                    self.models.remove(model)
+                    self.models = [m for m in self.models if m is not model]
                     logger.warning("Not asking this model again: %s", exc)
             if wait is None or all(slow[id(m)] >= 2 for m in self.models):
                 break
