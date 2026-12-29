@@ -30,6 +30,7 @@ class TestRun:
     output: str
     timed_out: bool = False
     errors: int = 0  # Tests that broke outside their own body, e.g. a missing fixture.
+    failed: frozenset[str] = frozenset()
 
     @property
     def all_passed(self) -> bool:
@@ -60,7 +61,8 @@ def parse_run(output: str, exit_code: int | None, timed_out: bool = False) -> Te
     # Only the final summary counts: a test may print lines that look like results.
     summary = output.rpartition("short test summary info")[2] if "short test summary info" in output else ""
     passed = frozenset(m.strip() for m in re.findall(r"^PASSED (.+)$", summary, re.M))
-    return TestRun(passed, exit_code, output, timed_out, len(re.findall(r"^ERROR ", summary, re.M)))
+    failed = frozenset(re.findall(r"^FAILED (\S+?::[^\s\[]+(?:\[.*?\](?= - |$))?)", summary, re.M))
+    return TestRun(passed, exit_code, output, timed_out, len(re.findall(r"^ERROR ", summary, re.M)), failed)
 
 
 class DockerTestRunner:

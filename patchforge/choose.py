@@ -18,7 +18,8 @@ class Candidate:
     normalized: str = ""
     error: str = ""  # Why there is no usable patch.
     broken_tests: list[str] | None = None  # None: existing tests were not run.
-    fixes_issue: bool | None = None  # Result of the issue-derived test; None: no such test.
+    fixes_issue: bool | None = None  # Passes the tests written from the issue; None: there are none.
+    issue_failures: list[str] = field(default_factory=list)  # Those it fails, counted or not.
     votes: int = 0
     feedback: str = ""  # Test output that shows what is still wrong.
     revises: int | None = None  # The candidate this one is a second attempt at.
@@ -68,10 +69,11 @@ def choose(candidates: list[Candidate],
         pool = [c for c in tested if broken(c) == fewest]
         reasons.append("breaks no existing test" if fewest == 0 else f"breaks the fewest existing tests ({fewest})")
         if outdated:
-            reasons.append(f"{len(outdated)} tests not counted: every patch that passes the issue test breaks them")
+            reasons[-1] += f" (not counting {len(outdated)} that every patch breaks that passes the issue test)"
     if fixing := [c for c in pool if c.fixes_issue]:
         pool = fixing
-        reasons.append("passes the test written from the issue")
+        failures = len(fixing[0].issue_failures)
+        reasons.append("passes the test written from the issue" + (f" (not counting {failures} that no patch passes)" if failures else ""))
     pool.sort(key=lambda c: (-c.votes, _size(c.diff), c.index))
     different = [c for i, c in enumerate(pool) if c.normalized not in {other.normalized for other in pool[:i]}]
     best = pool[0]
@@ -82,7 +84,8 @@ def choose(candidates: list[Candidate],
         reasons.append(f"{best.votes} candidates agree")
 
     clean = best.broken_tests is not None and not broken(best)
-    confidence = "low" if not clean else "high" if best.fixes_issue and not outdated else "medium"
+    certain = best.fixes_issue and not best.issue_failures and not outdated
+    confidence = "low" if not clean else "high" if certain else "medium"
     return best, confidence, "; ".join(reasons) or "only checked that it applies; no tests were run"
 
 

@@ -298,6 +298,22 @@ def test_a_stopped_run_goes_on_without_asking_the_same_again(repo, tmp_path):
     assert all(f.suffix == ".json" for f in (tmp_path / "answers").iterdir())
 
 
+def test_a_self_written_test_that_no_patch_passes_does_not_count(repo):
+    strict = ISSUE_TEST.replace("\n```", "\n\n\ndef test_type():\n    assert isinstance(discount(200, 10), int)\n```")
+    halved = patch(OLD, "    return price - percent / 2")
+    other = patch(OLD, "    return price - price * percent / 100")
+    model = ScriptedModel(tests=[strict], patches=[halved, GOOD_PATCH, other, other])
+    report = run(repo, model)
+    assert [c["fixes_issue"] for c in report.candidates] == [False, True, True, True]
+    assert report.chosen == 2 and report.confidence == "medium" and "not counting 1 that no patch passes" in report.reason
+    assert "Ignore it only if" in model.prompts[-2]  # The model still saw it and could react.
+
+    whole = patch(OLD, "    return int(price - price * percent / 100)")
+    report = run(repo, ScriptedModel(tests=[strict], patches=[halved, GOOD_PATCH, other, whole]))
+    assert [c["fixes_issue"] for c in report.candidates] == [False, False, False, True]  # So it was possible.
+    assert report.chosen == 3 and report.confidence == "high"
+
+
 def test_equally_good_patches_are_compared_by_a_model(repo):
     other = patch(OLD, "    return price - price * percent / 100")
     model = ScriptedModel(patches=[GOOD_PATCH, GOOD_PATCH, other], verdicts=["Patch 2 reads better.\nBEST: 2"])
@@ -336,7 +352,7 @@ def test_tests_that_demand_the_old_behaviour_do_not_count():
     lazy = candidate(0, "a", broken_tests=[], fixes_issue=False)
     fixes = [candidate(1, "b", broken_tests=["old"], fixes_issue=True), candidate(2, "c", broken_tests=["old", "x"], fixes_issue=True)]
     best, confidence, reason = choose([lazy, *fixes])
-    assert best is fixes[0] and confidence == "medium" and "1 tests not counted" in reason
+    assert best is fixes[0] and confidence == "medium" and "not counting 1 that every patch breaks" in reason
     assert choose([lazy, fixes[0]])[0] is lazy  # One patch alone proves nothing about the test.
     same = [candidate(n, "b", broken_tests=["old"], fixes_issue=True) for n in (1, 2)]
     assert choose([lazy, *same])[0] is lazy  # Nor does the same patch twice.
@@ -363,9 +379,11 @@ def test_the_verdict_is_read_from_the_last_line(reply, number):
 
 
 def test_only_the_summary_counts_as_results():
-    output = "PASSED fake.py::printed_by_a_test\n=== short test summary info ===\nPASSED a.py::t[x y]\nFAILED a.py::u - no\n"
+    output = ("PASSED fake.py::printed_by_a_test\n=== short test summary info ===\nPASSED a.py::t[x y]\n"
+              "FAILED a.py::u - no\nFAILED a.py::T::v[a - b] - assert x[0] - 1\nFAILED a.py::old_pytest\n")
     result = parse_run(output, 1)
     assert result.passed == {"a.py::t[x y]"} and result.tests_ran and not result.all_passed
+    assert result.failed == {"a.py::u", "a.py::T::v[a - b]", "a.py::old_pytest"}
     assert not TestRun(frozenset(), 2, "").tests_ran
 
 

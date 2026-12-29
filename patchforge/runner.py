@@ -64,6 +64,15 @@ class Config:
         return (self.num_ctx - self.max_tokens) * _CHARS_PER_TOKEN
 
 
+@dataclass(frozen=True)
+class IssueTest:
+    """A test file a model wrote from the issue."""
+    path: str
+    code: str
+    passed: frozenset[str]  # Its tests that pass on the original code.
+    failed: frozenset[str]  # Those that fail on it, and so show the bug.
+
+
 @dataclass
 class Report:
     instance_id: str
@@ -190,11 +199,11 @@ class Runner:
         return candidates
 
     def _improve(self, tests: TestRunner, candidates: list[Candidate], baseline: frozenset[str] | None,
-                 issue_test: dict[str, str] | None, issue: str, finder: Finder, picks: list[CodeUnit], report: Report) -> bool:
+                 issue_test: IssueTest | None, issue: str, finder: Finder, picks: list[CodeUnit], report: Report) -> bool:
         """Show the model why the best patch so far fails, and let it try again."""
         for _ in range(self.config.second_attempts):
-            best, confidence, _ = choose(candidates)
-            if best is None or not best.feedback or (best.fixes_issue and confidence != "low"):
+            best = choose(candidates)[0]
+            if best is None or not best.feedback:
                 break
             logger.info("%s: trying to improve candidate %d", report.instance_id, best.index + 1)
             again = Candidate(len(candidates), best.style, best.files_shown, revises=best.index)
@@ -313,7 +322,7 @@ class Runner:
         return stable
 
     def _issue_test(self, tests: TestRunner, issue: str, finder: Finder, picks: list[CodeUnit],
-                    report: Report) -> dict[str, str] | None:
+                    report: Report) -> IssueTest | None:
         """A test written from the issue that really fails on the original code."""
         neighbour = report.test_files[0] if report.test_files else ""
         path = f"{neighbour.rpartition('/')[0]}/test_patchforge_issue.py".lstrip("/")
@@ -330,7 +339,7 @@ class Runner:
             run = tests.run({path: code}, [path])
             if run.tests_ran and not run.all_passed:
                 report.issue_test = code
-                return {path: code}
+                return IssueTest(path, code, run.passed, run.failed)
             problem = ("This passes on the current code, so it does not show the bug." if run.all_passed
                        else f"This could not be run properly:\n\n{run.failures()}")
             prompt = prompts.retry_test_prompt(first_prompt, code, problem, min(5000, room // 4))
@@ -338,7 +347,7 @@ class Runner:
         return None
 
     def _check(self, tests: TestRunner, candidates: list[Candidate], baseline: frozenset[str] | None,
-               issue_test: dict[str, str] | None, report: Report) -> None:
+               issue_test: IssueTest | None, report: Report) -> None:
         done: dict[str, Candidate] = {}
         for candidate in filter(lambda c: c.usable, candidates):
             if same := done.get(candidate.normalized):
@@ -355,20 +364,44 @@ class Runner:
                     if broken and len(broken) <= 20:  # Run them again alone: some tests fail at random.
                         alone = tests.run(candidate.changes, broken)
                         broken = [t for t in broken if t not in alone.passed]
-                        candidate.feedback = f"These tests passed before the patch and fail with it:\n\n{alone.failures()}"
+                        candidate.feedback = (
+                            "These tests passed before the patch and fail with it. A test that demands the very behaviour "
+                            f"the issue wants changed is out of date; all others must keep passing:\n\n{alone.failures()}")
                     candidate.broken_tests = broken
                     if not broken:
                         candidate.feedback = ""
                     elif not candidate.feedback:
                         candidate.feedback = f"{len(broken)} tests that passed before the patch fail with it, such as {broken[0]}."
                 if issue_test:
-                    run = tests.run({**candidate.changes, **issue_test}, list(issue_test))
+                    run = tests.run({**candidate.changes, issue_test.path: issue_test.code}, [issue_test.path])
                     candidate.fixes_issue = run.all_passed
+                    candidate.issue_failures = sorted((issue_test.passed | issue_test.failed) - run.passed)
                     if not run.all_passed and not candidate.feedback:
-                        candidate.feedback = f"This test, written from the issue, still fails:\n\n{run.failures()}"
+                        candidate.feedback = (
+                            "A test written from the issue still fails. Ignore it only if it demands something "
+                            f"the issue does not ask for:\n\n{run.failures()}")
             except CheckError as exc:
                 report.notes.append(f"Candidate {candidate.index} could not be tested: {exc}")
                 del done[candidate.normalized]
+        if issue_test:
+            _discount_impossible_tests([c for c in done.values() if c.fixes_issue is not None], issue_test)
+            for candidate in filter(lambda c: c.usable, candidates):
+                if same := done.get(candidate.normalized):
+                    candidate.fixes_issue, candidate.issue_failures = same.fixes_issue, same.issue_failures
+
+
+def _discount_impossible_tests(different: list[Candidate], issue_test: IssueTest) -> None:
+    """Do not count a test written from the issue that not one of several patches passes.
+
+    It probably demands a detail the issue never mentions. This needs another test
+    that shows the bug and that some patch does pass.
+    """
+    impossible = set.intersection(*(set(c.issue_failures) for c in different)) if len(different) > 1 else set()
+    if not issue_test.failed - impossible:
+        impossible = set()
+    for candidate in different:
+        if candidate.issue_failures:
+            candidate.fixes_issue = set(candidate.issue_failures) <= impossible
 
 
 def _tail(run: TestRun, limit: int = 300) -> str:

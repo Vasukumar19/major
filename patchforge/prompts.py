@@ -283,7 +283,8 @@ The code it is probably about:
 {sample}
 Write a pytest file, {test_path}, that shows the bug:
 - It must fail on the current code because of the bug, and pass once the bug is fixed.
-- Check the behaviour the issue asks for. Do not check internal details of one particular fix.
+- Check the behaviour the issue asks for. Do not check internal details of one particular fix. In printed output, check only the part the issue is about.
+- If the issue asks for something new, import it inside the test function, so that the file can be loaded before it exists.
 - Do not use the network, sleep, or files outside a temporary folder. Use a small stand-in object where a real one would need them.
 - It must run with the Python and pytest version of this repository, which may be old.
 - Keep it to one to three short test functions.
