@@ -40,6 +40,10 @@ def choose(candidates: list[Candidate]) -> tuple[Candidate | None, str, str]:
     Fewest broken tests comes first. The issue-derived test then narrows the
     choice but never rejects every patch, because the model that wrote it may
     have misread the issue. Agreement between candidates, then size, decide the rest.
+
+    Some tests demand the very behaviour the issue complains about, so the right
+    fix breaks them. Tests that every one of several different patches breaks while
+    passing the issue test are taken for such tests and do not count.
     """
     pool = [c for c in candidates if c.usable]
     if not pool:
@@ -50,10 +54,18 @@ def choose(candidates: list[Candidate]) -> tuple[Candidate | None, str, str]:
 
     reasons = []
     tested = [c for c in pool if c.broken_tests is not None]
+    fixing = {c.normalized: set(c.broken_tests) for c in tested if c.fixes_issue}
+    outdated = set.intersection(*fixing.values()) if len(fixing) > 1 else set()
+
+    def broken(candidate: Candidate) -> int:
+        return len(set(candidate.broken_tests) - outdated)
+
     if tested:
-        fewest = min(len(c.broken_tests) for c in tested)
-        pool = [c for c in tested if len(c.broken_tests) == fewest]
+        fewest = min(map(broken, tested))
+        pool = [c for c in tested if broken(c) == fewest]
         reasons.append("breaks no existing test" if fewest == 0 else f"breaks the fewest existing tests ({fewest})")
+        if outdated:
+            reasons.append(f"{len(outdated)} tests not counted: every patch that passes the issue test breaks them")
     if fixing := [c for c in pool if c.fixes_issue]:
         pool = fixing
         reasons.append("passes the test written from the issue")
@@ -61,7 +73,7 @@ def choose(candidates: list[Candidate]) -> tuple[Candidate | None, str, str]:
     if best.votes > 1:
         reasons.append(f"{best.votes} candidates agree")
 
-    clean = best.broken_tests == []
+    clean = best.broken_tests is not None and not broken(best)
     confidence = "high" if clean and best.fixes_issue else "medium" if clean else "low"
     return best, confidence, "; ".join(reasons) or "only checked that it applies; no tests were run"
 

@@ -188,8 +188,8 @@ class Runner:
                  issue_test: dict[str, str] | None, issue: str, finder: Finder, picks: list[CodeUnit], report: Report) -> bool:
         """Show the model why the best patch so far fails, and let it try again."""
         for _ in range(self.config.second_attempts):
-            best = choose(candidates)[0]
-            if best is None or not best.feedback:
+            best, confidence, _ = choose(candidates)
+            if best is None or not best.feedback or confidence == "high":
                 break
             logger.info("%s: trying to improve candidate %d", report.instance_id, best.index + 1)
             again = Candidate(len(candidates), best.style, best.files_shown, revises=best.index)

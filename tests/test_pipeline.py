@@ -289,6 +289,16 @@ def test_choice_order():
     assert choose([Candidate(0, "minimal", [], error="no")])[0] is None
 
 
+def test_tests_that_demand_the_old_behaviour_do_not_count():
+    lazy = candidate(0, "a", broken_tests=[], fixes_issue=False)
+    fixes = [candidate(1, "b", broken_tests=["old"], fixes_issue=True), candidate(2, "c", broken_tests=["old", "x"], fixes_issue=True)]
+    best, confidence, reason = choose([lazy, *fixes])
+    assert best is fixes[0] and confidence == "high" and "1 tests not counted" in reason
+    assert choose([lazy, fixes[0]])[0] is lazy  # One patch alone proves nothing about the test.
+    same = [candidate(n, "b", broken_tests=["old"], fixes_issue=True) for n in (1, 2)]
+    assert choose([lazy, *same])[0] is lazy  # Nor does the same patch twice.
+
+
 def test_only_the_summary_counts_as_results():
     output = "PASSED fake.py::printed_by_a_test\n=== short test summary info ===\nPASSED a.py::t[x y]\nFAILED a.py::u - no\n"
     result = parse_run(output, 1)
