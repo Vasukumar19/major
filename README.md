@@ -50,7 +50,7 @@ python scripts/run.py --model openrouter:MODEL:free --repo ../my_project --issue
 |---|---|
 | **Find** | Words, names and file paths in the issue point to the likely files; the model picks the functions to change |
 | **Prepare** | Existing tests run on the original code, and the model writes a test that shows the bug |
-| **Write** | Five patches at the same time, from different models, with different goals and files in view |
+| **Write** | Five patches at the same time, from different models, with different goals and files in view. Three of the writers also see how the bug test fails |
 | **Check** | Each patch runs against the tests in its own container without network |
 | **Review** | If every patch fails the bug test, the model checks whether the test itself is wrong, and corrects it |
 | **Improve** | If the best patch still fails, the model sees the test output and tries again |

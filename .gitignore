@@ -42,3 +42,6 @@ output/
 remove_remaining_wet_density.py
 revise_density_report.py
 tmp/
+
+# Logs of the official scoring; the results are in the reports
+docs/runs/*/harness/

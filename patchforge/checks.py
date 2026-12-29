@@ -17,6 +17,7 @@ from typing import Protocol
 
 _PYTEST = ["-m", "pytest", "-q", "-rap", "--tb=short", "-p", "no:cacheprovider", "--continue-on-collection-errors"]
 _QUIET = "--show-capture=no"  # What the tests print would drown their errors.
+_ADDRESS = re.compile(r"\b0x[0-9a-f]{6,}\b")  # Differs in every run. Masked, the same question to a model stays the same.
 
 
 class CheckError(RuntimeError):
@@ -45,7 +46,7 @@ class TestRun:
     @property
     def error_lines(self) -> frozenset[str]:
         """The errors and failed comparisons, as pytest shows them."""
-        return frozenset(re.findall(r"^E {3}(\S.*)", self.output, re.M))
+        return frozenset(re.findall(r"^E {3}(\S.*)", _ADDRESS.sub("0x...", self.output), re.M))
 
     def failures(self, limit: int = 2500) -> str:
         """The part of the output that explains what went wrong."""
@@ -55,7 +56,7 @@ class TestRun:
         text = before if re.search(" (FAILURES|ERRORS) =", before) else after  # Old versions of pytest print the summary first.
         start = max(text.find(" FAILURES "), text.find(" ERRORS "))
         text = re.split(r"^=+ warnings summary ", text[max(start, 0):], maxsplit=1, flags=re.M)[0]
-        return text.strip("= \n")[-limit:]
+        return _ADDRESS.sub("0x...", text.strip("= \n"))[-limit:]
 
 
 class TestRunner(Protocol):

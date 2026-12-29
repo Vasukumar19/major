@@ -184,7 +184,22 @@ def _file_context(finder: Finder, issue: str, path: str, picks: list[CodeUnit], 
     return f"### {path}\n```python\n{chr(10).join(out)}\n```"
 
 
-def write_prompt(issue: str, context: str, style: str) -> str:
+def failing_test(code: str, output: str, limit: int) -> str:
+    """Show a test for the issue to those who write patches. ``limit`` caps the characters of the test and its output."""
+    return f"""This test was written from the issue. It fails on the current code, which may show where the bug is:
+
+```python
+{clip(code, limit // 2)}
+```
+
+{clip(output, limit // 2)}
+
+The test may be wrong. Fix what the issue describes, in general, and not just this test.
+
+"""
+
+
+def write_prompt(issue: str, context: str, style: str, clue: str = "") -> str:
     return f"""A user reported this issue:
 
 <issue>
@@ -195,7 +210,7 @@ Relevant code:
 
 {context}
 
-First explain in one or two sentences what causes the bug and what the issue wants to happen instead. Then fix it.
+{clue}First explain in one or two sentences what causes the bug and what the issue wants to happen instead. Then fix it.
 {STYLES[style]}
 Cover everything the issue asks for. If it suggests an output, a message or a name, follow that.
 If the code to change is in a file that is not shown, answer only with the path of that file. You will then get it.
@@ -220,7 +235,7 @@ That could not be applied:
 Send all the edits again, corrected, in the same format."""
 
 
-def revise_prompt(issue: str, context: str, diff: str, problem: str, limit: int) -> str:
+def revise_prompt(issue: str, context: str, clue: str, diff: str, problem: str, limit: int) -> str:
     """Ask for a better patch. ``limit`` caps the characters used by the diff and the problem."""
     return f"""A user reported this issue:
 
@@ -232,7 +247,7 @@ Relevant code, before any change:
 
 {context}
 
-This patch was tried:
+{clue}This patch was tried:
 
 ```diff
 {clip(diff, limit * 2 // 5)}

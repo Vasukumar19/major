@@ -12,6 +12,7 @@ class Candidate:
     index: int
     style: str
     files_shown: list[str]
+    sees_test: bool = False  # Whether the writer saw the failing test written from the issue.
     model: str = ""  # Who wrote it.
     diff: str = ""
     changed_files: list[str] = field(default_factory=list)
@@ -22,13 +23,19 @@ class Candidate:
     fixes_issue: bool | None = None  # Passes the tests written from the issue; None: there are none.
     issue_failures: list[str] = field(default_factory=list)  # Those it fails, counted or not.
     votes: int = 0
-    feedback: str = ""  # Test output that shows what is still wrong.
+    broken_output: str = ""  # How the broken tests fail.
+    issue_output: str = ""  # How the tests written from the issue fail.
     revises: int | None = None  # The candidate this one is a second attempt at.
     replies: list[str] = field(default_factory=list)
 
     @property
     def usable(self) -> bool:
         return bool(self.diff) and not self.error
+
+    @property
+    def feedback(self) -> str:
+        """Test output that shows what is still wrong."""
+        return "\n\n".join(filter(None, [self.broken_output, self.issue_output]))
 
     def to_dict(self) -> dict:
         """For the report. The new file contents are left out: the diff covers them."""

@@ -25,6 +25,7 @@ class IssueTest:
     code: str
     passed: frozenset[str]  # Its tests that pass on the original code.
     failed: frozenset[str]  # Those that fail on it, and so show the bug.
+    output: str  # How they fail.
 
 
 class Evidence:
@@ -75,7 +76,7 @@ class Evidence:
         if run.error_lines and run.error_lines <= self.known_errors:
             return ("This fails because of the computer it runs on, not because of the bug. "
                     f"Existing tests fail in the same way:\n\n{run.failures()}")
-        self.issue_test = IssueTest(code, run.passed, run.failed)
+        self.issue_test = IssueTest(code, run.passed, run.failed, run.failures())
         return ""
 
     def run_issue_test(self, candidate: Candidate) -> TestRun:
@@ -101,27 +102,26 @@ class Evidence:
         self._discount_impossible_tests([c for c in different.values() if c.fixes_issue is not None])
         for candidate in usable:
             same = different[candidate.normalized]
-            candidate.broken_tests, candidate.feedback = same.broken_tests, same.feedback
-            candidate.fixes_issue, candidate.issue_failures = same.fixes_issue, same.issue_failures
+            for name in ("broken_tests", "broken_output", "fixes_issue", "issue_failures", "issue_output"):
+                setattr(candidate, name, getattr(same, name))
 
     def _check_existing(self, candidate: Candidate) -> None:
         broken = sorted(self.baseline - self.tests.run(candidate.changes, self.test_files).passed)
-        feedback = f"{len(broken)} tests that passed before the patch fail with it, such as {broken[0]}." if broken else ""
+        output = f"{len(broken)} tests that passed before the patch fail with it, such as {broken[0]}." if broken else ""
         if broken and len(broken) <= 20:  # Run them again alone: some tests fail at random.
             alone = self.tests.run(candidate.changes, broken)
             broken = [t for t in broken if t not in alone.passed]
-            feedback = ("These tests passed before the patch and fail with it. A test that demands the very behaviour "
-                        f"the issue wants changed is out of date; all others must keep passing:\n\n{alone.failures()}")
-        candidate.broken_tests, candidate.feedback = broken, feedback if broken else ""
+            output = ("These tests passed before the patch and fail with it. A test that demands the very behaviour "
+                      f"the issue wants changed is out of date; all others must keep passing:\n\n{alone.failures()}")
+        candidate.broken_tests, candidate.broken_output = broken, output if broken else ""
 
     def _check_issue(self, candidate: Candidate) -> None:
         run = self.run_issue_test(candidate)
         candidate.fixes_issue = run.all_passed
         candidate.issue_failures = sorted((self.issue_test.passed | self.issue_test.failed) - run.passed)
-        if not candidate.broken_tests:
-            candidate.feedback = "" if run.all_passed else (
-                "A test written from the issue still fails. Ignore it only if it demands something "
-                f"the issue does not ask for:\n\n{run.failures()}")
+        candidate.issue_output = "" if run.all_passed else (
+            "A test written from the issue still fails. Ignore it only if it demands something "
+            f"the issue does not ask for:\n\n{run.failures()}")
 
     def _discount_impossible_tests(self, different: list[Candidate]) -> None:
         """Do not count a test written from the issue that not one of several patches passes.

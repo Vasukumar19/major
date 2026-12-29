@@ -91,10 +91,10 @@ function, and it ranks functions and takes the files from that list.
 |---|---|---|
 | Find | Four clues rank the files (see above); the model picks functions from an outline of the top 15 files and the names of the others | `finder.py`, `prompts.py` |
 | Prepare | Related tests run twice on the original code; only tests that pass both times count. The model writes a test from the issue and the code. It is kept only if it fails on the original code, and not with an error that existing tests show there too; otherwise the model is told why and tries once more | `checks.py`, `evidence.py`, `runner.py` |
-| Write | 5 candidates with different goals and files, as SEARCH/REPLACE edits, written at the same time by different models. A failed edit is explained and retried once; a model that names a file it was not shown gets that file | `prompts.py`, `edits.py` |
+| Write | 5 candidates with different goals and files, as SEARCH/REPLACE edits, written at the same time by different models. Three of them also see the test for the issue and how it fails; the other two do not, because that test may be wrong. A failed edit is explained and retried once; a model that names a file it was not shown gets that file | `prompts.py`, `edits.py` |
 | Check | Each candidate runs in a fresh container with no network. Tests that seem broken run again alone, because some fail at random | `checks.py`, `evidence.py` |
 | Review | Only if every candidate fails the test for the issue: the model sees how the best one fails and decides whether the test is wrong. A corrected test must fail on the original code too, with one more try if it does not, and all candidates run against it | `runner.py` |
-| Improve | If the best candidate still fails a test, the model sees the patch and the test output and writes one more candidate. It competes with the others | `runner.py` |
+| Improve | If the best candidate still fails a test, the model sees the patch, the test for the issue and all test output, and writes one more candidate. It competes with the others | `runner.py` |
 | Choose | Fewest broken tests, then passes the issue test. If tests cannot tell, a model compares the patches with the issue; without its verdict most votes, then smallest | `choose.py`, `prompts.py` |
 | Score | Optional official harness run, after the patch is saved. If it fails, the benchmark's own fix is run the same way; when that fails too, the computer is at fault and the task is reported as not scored | `score.py`, used only by `scripts/run.py` |
 
@@ -138,9 +138,41 @@ Use the same list of models for the whole cohort; results from different lists
 cannot be mixed. Some free services may train on what you send. That is fine for
 these public repositories, but check before using private code.
 
+## Rehearsal on other bugs
+
+Before the 20 tasks, the engine was tried on 24 other bugs of the same benchmark
+(`data/rehearsal_24.txt`): 9 from pytest and Pylint, 15 from six other projects. The two
+smallest free Gemini models did all the work, because they allow more calls a day than
+the strong ones. The official tests were run on every patch, but only afterwards.
+
+| | Bugs |
+|---|---|
+| Some patch was right | 13 of 24 |
+| The chosen patch was right | 11 of 24 |
+| The same, when the engine said "high" / "medium" / "low" confidence | 6 of 8 / 4 of 12 / 1 of 4 |
+
+The engine was changed during the rehearsal, whenever a bug showed a fault. So the
+numbers belong to several versions, and they are no forecast for the 20 tasks.
+
+At least six of the 24 can only be solved by luck, because the official test demands
+something the issue never mentions:
+
+| Bug | What only the official test knows |
+|---|---|
+| matplotlib-22711 | The handles of the slider must move too. The issue only names a line to remove |
+| pytest-5413 | `str()` must give the same text as `repr()` |
+| pytest-8365 | The folder must be called `pytest-of-unknown` |
+| pytest-8906 | The exact words of a new error message |
+| sphinx-8506 | Where `[enable=]PATTERN` is split into a name and a value |
+| xarray-4248 | The method must be called `_repr_inline_` |
+
+OpenAI [reports](https://openai.com/index/why-we-no-longer-evaluate-swe-bench-verified/)
+the same about a cleaned version of this benchmark: of the hard tasks they checked, at
+least 59% had tests that reject correct patches.
+
 ## What real runs taught
 
-The first runs with free models exposed problems that scripted tests could not:
+The first runs with free models and the rehearsal exposed problems that scripted tests could not:
 
 | What happened | What changed |
 |---|---|
@@ -158,6 +190,7 @@ The first runs with free models exposed problems that scripted tests could not:
 | In pylint-6506 two of the six patches removed the crash but left out the usage text the issue asks for | The prompt says to cover everything the issue asks for |
 | The test written from the issue was wrong in 3 of the first 5 tasks: twice it crashed on its own mistake, once it demanded an unrelated detail. All patches seemed to fail | Its tests count one by one, and a model reviews the test when every patch fails it |
 | In 2 of 12 tasks this test only failed because it lacked an import | A standard module is imported without asking the model. A test with other unknown names goes back to it |
+| In pytest-7168 the model's own test led straight to the line that crashed, but whoever wrote a patch never saw it. All six patches were wrong | Three of the five writers and the second attempt see the test and how it fails |
 | In seaborn-2848 this test wanted to download data. Tests run without internet, so it failed for right patches too | Such a test goes back to the model |
 | In pylint a helper named `lint_module_test.py` was taken for a test file. The model saw it as an example, and its own test was stored next to it | Only files with a test function count as test files |
 | The error a model should learn from was cut off behind printed output and warnings | Only errors are shown |

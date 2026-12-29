@@ -12,7 +12,7 @@ import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
@@ -31,6 +31,7 @@ _CHARS_PER_TOKEN = 3  # Low on purpose for code, so prompts stay inside the mode
 _PROMPT_OVERHEAD = 2500  # Instructions around the issue and the code.
 _TEST_CONTEXT = 24000  # Enough code to write a test against, in characters.
 _FEEDBACK = 9000  # Most room for a failed patch and its test output, in characters.
+_CLUE = 6000  # The same for the test written from the issue and its output.
 
 
 @dataclass(frozen=True)
@@ -112,6 +113,7 @@ class _Job:
     finder: Finder
     picks: list[CodeUnit]  # The functions the model wants to change.
     report: Report
+    clue: str = ""  # The test written from the issue, and how it fails on the original code.
 
 
 class Runner:
@@ -159,6 +161,7 @@ class Runner:
             try:
                 evidence.run_original(cfg.baseline_runs)
                 self._write_issue_test(job, evidence)
+                job = self._with_clue(job, evidence)
             except CheckError as exc:
                 report.notes.append(f"Tests could not be run: {exc}")
                 evidence, tests_work = None, False
@@ -172,7 +175,7 @@ class Runner:
                 evidence.check(candidates)
                 if written:
                     self._review_issue_test(job, evidence, candidates)
-                    self._improve(job, evidence, candidates)
+                    self._improve(self._with_clue(job, evidence), evidence, candidates)
             best, report.confidence, report.reason = choose(candidates, partial(self._judge, job) if written else None)
         except ModelError as exc:
             report.notes.append(f"Stopped before the last step. {exc}")
@@ -243,6 +246,12 @@ class Runner:
             prompt = prompts.retry_test_prompt(first_prompt, code, problem, min(5000, self._room(job.issue) // 4))
         return False
 
+    def _with_clue(self, job: _Job, evidence: Evidence) -> _Job:
+        """Show how the test for the issue fails on the original code: often that leads straight to the bug."""
+        if not (test := evidence.issue_test):
+            return job
+        return replace(job, clue=prompts.failing_test(test.code, test.output, min(_CLUE, self._room(job.issue) // 4)))
+
     def _review_issue_test(self, job: _Job, evidence: Evidence, candidates: list[Candidate]) -> None:
         """When every patch fails the test for the issue, the test may be wrong: let the model look at it again."""
         best = choose(candidates)[0]
@@ -268,28 +277,29 @@ class Runner:
 
     # Write
 
-    def _plan(self, picks: list[CodeUnit], ranked: list[str]) -> list[tuple[str, list[str]]]:
-        """Decide what each candidate looks at.
+    def _plan(self, picks: list[CodeUnit], ranked: list[str]) -> list[tuple[str, list[str], bool]]:
+        """Decide how each candidate is written: its style, the files it sees, and whether it sees the test for the issue.
 
         Some see the files the model picked. The others see its first pick and one of
-        the best keyword matches, so one wrong pick cannot sink every candidate.
+        the best keyword matches, so one wrong pick cannot sink every candidate. For the
+        same reason some do not see the test: it may be wrong.
         """
         picked = list(dict.fromkeys(u.path for u in picks))[: self.config.files_used]
         others = [list(dict.fromkeys([path, picked[0]])) for path in ranked[: self.config.files_used]]
         views = [picked, others[0], picked, *others[1:]]
         styles = list(prompts.STYLES)
-        return [(styles[i % len(styles)], views[i % len(views)]) for i in range(self.config.candidates)]
+        return [(styles[i % len(styles)], views[i % len(views)], i % 2 == 0) for i in range(self.config.candidates)]
 
-    def _write_all(self, plan: list[tuple[str, list[str]]], job: _Job) -> list[Candidate]:
+    def _write_all(self, plan: list[tuple[str, list[str], bool]], job: _Job) -> list[Candidate]:
         """Write the planned candidates, at the same time when several models share the work."""
         problems: list[ModelError] = []
 
-        def write(index: int, style: str, shown: list[str]) -> Candidate | None:
+        def write(index: int, style: str, shown: list[str], sees_test: bool) -> Candidate | None:
             if problems:
                 return None
             logger.info("%s: writing candidate %d of %d (%s)", job.report.instance_id, index + 1, len(plan), style)
             try:
-                return self._write(Candidate(index, style, shown), job)
+                return self._write(Candidate(index, style, shown, sees_test and bool(job.clue)), job)
             except ModelError as exc:  # Typically a daily limit: still use what was written.
                 problems.append(exc)
                 return None
@@ -310,15 +320,16 @@ class Runner:
         issue, finder, picks = job.issue, job.finder, job.picks
         shown = candidate.files_shown
         files = {p: finder.snapshot.files[p] for p in shown}
-        room = self._room(issue)
+        clue = job.clue if candidate.sees_test else ""
+        room = self._room(issue) - len(clue)
         temperature = 0.0 if candidate.index == 0 else self.config.temperature
 
         def prompt_with(budget: int) -> str:
             if failed is None:
-                return prompts.write_prompt(issue, prompts.code_context(finder, issue, shown, picks, budget), candidate.style)
+                return prompts.write_prompt(issue, prompts.code_context(finder, issue, shown, picks, budget), candidate.style, clue)
             limit = min(_FEEDBACK, budget // 2)
             context = prompts.code_context(finder, issue, shown, picks, budget - limit)
-            return prompts.revise_prompt(issue, context, failed.diff, failed.feedback, limit)
+            return prompts.revise_prompt(issue, context, clue, failed.diff, failed.feedback, limit)
 
         prompt = prompt_with(room)
         tries, may_ask = self.config.edit_retries + 1, True
@@ -363,7 +374,7 @@ class Runner:
             if best is None or not best.feedback:
                 break
             logger.info("%s: trying to improve candidate %d", job.report.instance_id, best.index + 1)
-            again = Candidate(len(candidates), best.style, best.files_shown, revises=best.index)
+            again = Candidate(len(candidates), best.style, best.files_shown, bool(job.clue), revises=best.index)
             candidates.append(self._write(again, job, best))
             evidence.check(candidates)
 

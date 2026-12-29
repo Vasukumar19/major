@@ -124,7 +124,7 @@ def test_several_models_write_at_the_same_time(repo):
 def test_every_candidate_sees_a_likely_file():
     runner = Runner(ScriptedModel(), "scripted")
     pick = CodeUnit("b.py", "f", 1, 2, "def f():")
-    shown = [files for _, files in runner._plan([pick], ["a.py", "b.py", "c.py", "d.py"])]
+    shown = [files for _, files, _ in runner._plan([pick], ["a.py", "b.py", "c.py", "d.py"])]
     assert shown == [["b.py"], ["a.py", "b.py"], ["b.py"], ["b.py"], ["c.py", "b.py"]]
 
 
@@ -187,6 +187,20 @@ def test_a_failed_patch_gets_a_second_attempt_that_sees_why(repo):
     assert "-    return price * percent / 100\n+    return price * percent / 50" in model.prompts[-1]
     assert "assert 40.0 == 180" in model.prompts[-1]
     assert report.complete and report.model_calls == 5
+
+
+def test_some_writers_see_how_the_test_for_the_issue_fails(repo):
+    wrong = patch(OLD, "    return price * 2 + 1")  # Breaks an old test and fails the new one.
+    model = ScriptedModel(patches=[wrong])
+    report = run(repo, model, candidates=5)
+    sees = [c["sees_test"] for c in report.candidates]
+    assert sees == [True, False, True, False, True, True]  # The last one is the second attempt.
+    written = [p for p in model.prompts if "SEARCH" in p]
+    assert sees == ["def test_reduced_price" in p and "assert 20.0 == 180" in p for p in written]
+    assert "assert 1 == 0" in written[-1] and "assert 401 == 180" in written[-1]  # Everything that is still wrong.
+
+    report = run(repo, ScriptedModel(tests=["I cannot write one."]))
+    assert not any(c["sees_test"] for c in report.candidates)
 
 
 def test_test_writer_is_told_why_its_test_was_refused(repo):
@@ -486,6 +500,8 @@ def test_only_the_reason_of_a_failure_is_shown():
     old = parse_run("F.\n== short test summary info ==\nFAIL t.py::test_x\n== FAILURES ==\n__ test_x __\nE   assert 0\n== 1 failed ==\n", 1)
     assert old.failures().startswith("FAILURES") and "assert 0" in old.failures() and old.failed == {"t.py::test_x"}
     assert "no tests ran" in parse_run("no tests ran in 0.01s", 5).failures()
+    twice = [parse_run(f"= FAILURES =\nE   assert <A object at {address}>\n", 1) for address in ("0x7f2c29782df0", "0x7f36f63c1190")]
+    assert twice[0].failures() == twice[1].failures() and twice[0].error_lines == twice[1].error_lines == {"assert <A object at 0x...>"}
 
 
 @pytest.mark.parametrize(("body", "problem"), [
@@ -542,12 +558,12 @@ def test_b():
 
 
 def test_the_judge_sees_test_results_only_if_they_differ():
-    clean = candidate(0, "a", diff="+x\n" * 9000, broken_tests=[], fixes_issue=False, feedback="E   still wrong\n" * 900)
-    other = candidate(1, "b", broken_tests=["old"], fixes_issue=True, feedback="E   old behaviour")
+    clean = candidate(0, "a", diff="+x\n" * 9000, broken_tests=[], fixes_issue=False, issue_output="E   still wrong\n" * 900)
+    other = candidate(1, "b", broken_tests=["old"], fixes_issue=True, broken_output="E   old behaviour")
     prompt = judge_prompt(ISSUE, [clean, other], 20000)
     assert "fails the test written from the issue. It breaks no old test." in prompt and len(prompt) < 20000 + 2500
     assert "passes the test written from the issue. It breaks 1 old tests.\nE   old behaviour" in prompt
-    same = candidate(2, "c", broken_tests=[], fixes_issue=False, feedback="E   also wrong")
+    same = candidate(2, "c", broken_tests=[], fixes_issue=False, issue_output="E   also wrong")
     assert "Test results" not in judge_prompt(ISSUE, [clean, same], 20000)
 
 

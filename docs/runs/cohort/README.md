@@ -13,7 +13,7 @@ The results are added below as they come in, whatever they are.
 - **One team of free models** for all tasks, in this order: Gemini 4 Helium, 4 Hydrogen,
   3.8 Flash, 3.7 Flash, 3.6 Flash, 3.5 Flash and 3 Flash Preview from Google, Particle-1 from OpenRouter.
 - **One attempt.** When the daily limits of the free services stop the run, it goes on the
-  next day with its saved answers. A finished patch is never written again.
+  next day with its saved answers (`answers/`). A finished patch is never written again.
 - **The engine sees only the issue and the code.** Each patch is saved first and scored
   afterwards with the official tests. No result goes back to the engine.
 - **"Solved"** means that the official SWE-bench test program says so. A task that this
@@ -22,7 +22,7 @@ The results are added below as they come in, whatever they are.
 The command, repeated every day until all tasks are done:
 
 ```bash
-python scripts/run.py --model gemini:gemini-4-helium gemini:gemini-4-hydrogen gemini:gemini-3.8-flash gemini:gemini-3.7-flash gemini:gemini-3.6-flash gemini:gemini-3.5-flash gemini:gemini-3-flash-preview openrouter:particle-ai/particle-1:free --cohort --score --resume --at-once 3 --out results/cohort
+python scripts/run.py --model gemini:gemini-4-helium gemini:gemini-4-hydrogen gemini:gemini-3.8-flash gemini:gemini-3.7-flash gemini:gemini-3.6-flash gemini:gemini-3.5-flash gemini:gemini-3-flash-preview openrouter:particle-ai/particle-1:free --cohort --score --resume --at-once 3 --out docs/runs/cohort
 ```
 
 ## What to keep in mind
