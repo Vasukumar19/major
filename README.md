@@ -52,8 +52,9 @@ python scripts/run.py --model openrouter:MODEL:free --repo ../my_project --issue
 | **Prepare** | Existing tests run on the original code, and the model writes a test that shows the bug |
 | **Write** | Five patches at the same time, from different models, with different goals and files in view |
 | **Check** | Each patch runs against the tests in its own container without network |
+| **Review** | If every patch fails the bug test, the model checks whether the test itself is wrong, and corrects it |
 | **Improve** | If the best patch still fails, the model sees the test output and tries again |
-| **Choose** | Fewest broken tests, then passes the bug test. If several patches are equally good, a model compares them |
+| **Choose** | Fewest broken tests, then passes the bug test. If tests cannot tell which patch is best, a model compares them |
 
 The engine only ever receives the issue text and the code. Benchmark hints,
 official tests and official results never reach it. More in [docs/DESIGN.md](docs/DESIGN.md).
@@ -83,7 +84,7 @@ last version solved 1 of 20, and the answer to that one was written into its cod
 
 | Folder | Contents |
 |---|---|
-| `patchforge/` | The engine, about 1,800 lines (the old engines have 23,700) |
+| `patchforge/` | The engine, about 2,200 lines (the old engines have 23,700) |
 | `scripts/` | `run.py` fixes bugs, `eval_finder.py` measures the file search, `offline_scoring/` makes official scoring fair on a computer without internet |
 | `data/` | The 20 task names and 17 saved issue texts |
 | `tests/` | Tests of the engine; no model or Docker needed |
