@@ -39,6 +39,8 @@ python scripts/run.py --model openrouter:MODEL:free --repo ../my_project --issue
 
 - Replace `MODEL` with a name from [openrouter.ai/models](https://openrouter.ai/models). Free models are often busy; give two or three names after `--model` and they cover for each other.
 - With a Google key, the name is `gemini:MODEL`, for example `gemini:gemini-3.5-flash-lite`. Models from both services can share a run.
+- `--cohort --score --resume` runs all 20 benchmark tasks, grades them with the official tests and writes a table to `results/summary.md`. When the free limit is reached, run the same command again the next day.
+- `--at-once 3` works on three tasks side by side, which saves time when hosted models answer slowly.
 - `--no-tests` works without Docker, but the choice between patches is then much weaker.
 - The patch and everything that led to it are saved in `results/`.
 
@@ -48,7 +50,7 @@ python scripts/run.py --model openrouter:MODEL:free --repo ../my_project --issue
 |---|---|
 | **Find** | Keyword search ranks the files; the model picks the functions to change |
 | **Prepare** | Existing tests run on the original code, and the model writes a test that shows the bug |
-| **Write** | Five patches, with different goals and different files in view |
+| **Write** | Five patches at the same time, from different models, with different goals and files in view |
 | **Check** | Each patch runs against the tests in its own container without network |
 | **Improve** | If the best patch still fails, the model sees the test output and tries again |
 | **Choose** | Fewest broken tests, then passes the bug test, then most agreement, then smallest |
@@ -81,7 +83,7 @@ last version solved 1 of 20, and the answer to that one was written into its cod
 
 | Folder | Contents |
 |---|---|
-| `patchforge/` | The engine, about 1,700 lines (the old engines have 23,700) |
+| `patchforge/` | The engine, about 1,800 lines (the old engines have 23,700) |
 | `scripts/` | `run.py` fixes bugs, `eval_finder.py` measures the file search |
 | `data/` | The 20 task names and 17 saved issue texts |
 | `tests/` | Tests of the engine; no model or Docker needed |

@@ -50,11 +50,11 @@ Other problems the new design removes:
 |---|---|---|
 | Find | BM25 ranks files; the model picks functions from an outline of the top 8 files and the names of the others | `finder.py`, `prompts.py` |
 | Prepare | Related tests run twice on the original code; only tests that pass both times count. The model writes a test from the issue and the code. It is kept only if it fails on the original code; otherwise the model is told why and tries once more | `checks.py`, `runner.py` |
-| Write | 5 candidates with different goals and files, as SEARCH/REPLACE edits. A failed edit is explained and retried once | `prompts.py`, `edits.py` |
+| Write | 5 candidates with different goals and files, as SEARCH/REPLACE edits, written at the same time by different models. A failed edit is explained and retried once; a model that names a file it was not shown gets that file | `prompts.py`, `edits.py` |
 | Check | Each candidate runs in a fresh container with no network. Tests that seem broken run again alone, because some fail at random | `checks.py` |
 | Improve | If the best candidate still fails a test, the model sees the patch and the test output and writes one more candidate. It competes with the others | `runner.py` |
 | Choose | Fewest broken tests, then passes the issue test, then most votes, then smallest | `choose.py` |
-| Score | Optional official harness run, after the patch is saved | `score.py`, used only by `scripts/run.py` |
+| Score | Optional official harness run, after the patch is saved. If it fails, the benchmark's own fix is run the same way; when that fails too, the computer is at fault and the task is reported as not scored | `score.py`, used only by `scripts/run.py` |
 
 The engine receives a `RepairTask`: id, issue text, repository and commit. It has
 no field for hints, official test names, the test patch or the reference fix.
@@ -65,19 +65,24 @@ no field for hints, official test names, the test patch or the reference fix.
 ## Running it without a local model
 
 One task uses about 7 to 15 model calls. OpenRouter's free models allow
-[20 requests a minute and 50 a day, or 1,000 a day after buying $10 of credits](https://openrouter.ai/pricing),
-so the 20 tasks take several days on the free limit. `--resume` continues where
-the last run stopped:
+[20 requests a minute and 50 a day, or 1,000 a day after buying $10 of credits](https://openrouter.ai/pricing).
+Google's free limits are per model, so several Gemini models together go further.
+A model whose daily limit is reached is not asked again; when none is left, the
+task stays unfinished. `--resume` continues where the last run stopped:
 
 ```bash
-python scripts/run.py --model openrouter:MODEL_A:free openrouter:MODEL_B:free --cohort --score --resume
+python scripts/run.py --model gemini:MODEL_A gemini:MODEL_B openrouter:MODEL_C:free --cohort --score --resume --at-once 3
 ```
 
 Free models are often busy, and some accept a request and then go quiet. Answers
 are therefore streamed, and a model that does not start within two minutes or
-finish within ten is given up on. With several models the next one steps in. Each model also starts some of
-the candidates, so the patches come from different models. Reports record who
-wrote what.
+finish within ten is given up on. The next model steps in. The one that failed is
+left alone for 20 seconds, then 40, then 80, and at least three times as long as
+the failed call took. All questions of a run share this knowledge, also when
+`--at-once` works on several tasks side by side.
+
+Each model starts some of the candidates, so the patches come from different
+models. Reports record who wrote what.
 
 Use the same list of models for the whole cohort; results from different lists
 cannot be mixed. Some free services may train on what you send. That is fine for
@@ -89,11 +94,14 @@ The first runs with free models exposed problems that scripted tests could not:
 
 | What happened | What changed |
 |---|---|
-| The strongest free models were usually busy ("rate-limited upstream") | Several models per run; waiting comes last |
+| The strongest free models were usually busy ("rate-limited upstream", "high demand") | Several models per run; waiting comes last, and a busy model is asked less and less often |
 | Nemotron 3.5 Lightning spent 16,384 tokens (201 s) thinking and gave no answer | Little thinking is asked for, and it is switched off for a model that returned nothing. The same question then took 2 s, although this small model picked the wrong file |
 | Flint 1.1 tried to run shell commands, or rambled until it was cut off; 3 of its 5 patches were lost | The prompt says there are no tools; a cut-off answer is asked for again, edits only |
-| Flint 1.1 twice spent about 8 minutes thinking and gave no answer, and was asked again each time | A model that was slow once is asked again only after waiting for the quicker ones |
-| Candidates that saw only an unrelated file were wasted in both runs | Every candidate also sees a file that was picked or ranked first |
+| Flint 1.1 twice spent about 8 minutes thinking and gave no answer, and was asked again each time | A model rests three times as long as the failed call took |
+| Candidates that saw only an unrelated file were wasted | Every candidate also sees the file the model picked first |
+| In pytest-6116 Gemini 4 Hydrogen answered that the right file, `main.py`, was not in its view | It now gets the file it names, once, and may then write the patch |
+| In pytest-6116 one test file could not be loaded (a package is missing in the image), and pytest then ran no test at all | The other test files still run |
+| The official solutions of 6 `requests` tasks "failed" on a computer without internet | A failed score is checked against the benchmark's own fix before it counts |
 
 In pytest-5692 one of the five patches passes every official test, but the engine
 chose another. Both do what the issue asks; the official test checks a detail the
@@ -101,8 +109,10 @@ issue never mentions. No rule was added for this: choosing with knowledge of the
 official tests is what made the old scores worthless.
 
 Another thing no engine can fix: these models know popular projects. In one answer
-Flint tried to recall the real fix from memory. Results on SWE-bench are
-therefore partly memory, for this project and for everyone else's.
+Flint tried to recall the real fix from memory. For pytest-6116 a Gemini model chose
+the option name `--co` because the maintainers did, "as seen in the real-world
+implementation of this request". Results on SWE-bench are therefore partly memory,
+for this project and for everyone else's.
 
 ## What we learned from other projects
 
