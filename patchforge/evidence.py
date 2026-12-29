@@ -1,0 +1,122 @@
+"""What tests say about each patch: existing tests, and one that a model wrote from the issue."""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+
+from .checks import CheckError, TestRun, TestRunner
+from .choose import Candidate
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class IssueTest:
+    """A test file a model wrote from the issue."""
+
+    code: str
+    passed: frozenset[str]  # Its tests that pass on the original code.
+    failed: frozenset[str]  # Those that fail on it, and so show the bug.
+
+
+class Evidence:
+    """Runs the tests of one task and fills in the results of its candidates."""
+
+    def __init__(self, tests: TestRunner, task_id: str, test_files: list[str], notes: list[str]):
+        self.tests = tests
+        self.task_id = task_id
+        self.test_files = test_files
+        self.notes = notes
+        self.complete = True  # False once a check could not be run: the patches were not compared fairly.
+        self.baseline: frozenset[str] | None = None  # Existing tests that pass every time on the original code.
+        self.known_errors: frozenset[str] = frozenset()  # Errors of the others there. They are not the bug.
+        self.issue_test: IssueTest | None = None
+        folder = test_files[0].rpartition("/")[0] if test_files else ""
+        self.issue_test_path = f"{folder}/test_patchforge_issue.py".lstrip("/")
+
+    def run_original(self, times: int) -> None:
+        """Find out what existing tests do before any change."""
+        logger.info("%s: running existing tests on the original code", self.task_id)
+        if not self.test_files:
+            self.notes.append("The repository has no test files that pytest would collect.")
+            return
+        runs = [self.tests.run({}, self.test_files) for _ in range(times)]
+        stable = frozenset.intersection(*(r.passed for r in runs))
+        # Failed comparisons are left out: two tests can both say "assert False" for different reasons.
+        self.known_errors = frozenset(e for e in runs[-1].error_lines if not e.startswith(("assert ", "AssertionError", "Failed")))
+        if stable:
+            self.baseline = stable
+        else:
+            last = "timed out" if runs[-1].timed_out else " ".join(runs[-1].output.split())[-300:]
+            self.notes.append(f"No existing test passes on the original code: {last}")
+
+    def use_issue_test(self, code: str) -> str:
+        """Take this test for the issue if it shows the bug. Otherwise say what is wrong with it."""
+        run = self.tests.run({self.issue_test_path: code}, [self.issue_test_path])
+        if not run.tests_ran:
+            return f"This could not be run properly:\n\n{run.failures()}"
+        if not run.failed:
+            return "No test in it fails on the current code, so it does not show the bug."
+        if run.error_lines and run.error_lines <= self.known_errors:
+            return ("This fails because of the computer it runs on, not because of the bug. "
+                    f"Existing tests fail in the same way:\n\n{run.failures()}")
+        self.issue_test = IssueTest(code, run.passed, run.failed)
+        return ""
+
+    def run_issue_test(self, candidate: Candidate) -> TestRun:
+        return self.tests.run({**candidate.changes, self.issue_test_path: self.issue_test.code}, [self.issue_test_path])
+
+    def check(self, candidates: list[Candidate]) -> None:
+        """Fill in the results that are still missing. Equal patches are tested once."""
+        usable = [c for c in candidates if c.usable]
+        different: dict[str, Candidate] = {}
+        for candidate in usable:
+            different.setdefault(candidate.normalized, candidate)
+        for candidate in different.values():
+            try:
+                if self.baseline and candidate.broken_tests is None:
+                    logger.info("%s: running existing tests on candidate %d", self.task_id, candidate.index + 1)
+                    self._check_existing(candidate)
+                if self.issue_test and candidate.fixes_issue is None:
+                    logger.info("%s: running the test for the issue on candidate %d", self.task_id, candidate.index + 1)
+                    self._check_issue(candidate)
+            except CheckError as exc:
+                self.notes.append(f"Candidate {candidate.index} could not be tested: {exc}")
+                self.complete = False
+        self._discount_impossible_tests([c for c in different.values() if c.fixes_issue is not None])
+        for candidate in usable:
+            same = different[candidate.normalized]
+            candidate.broken_tests, candidate.feedback = same.broken_tests, same.feedback
+            candidate.fixes_issue, candidate.issue_failures = same.fixes_issue, same.issue_failures
+
+    def _check_existing(self, candidate: Candidate) -> None:
+        broken = sorted(self.baseline - self.tests.run(candidate.changes, self.test_files).passed)
+        feedback = f"{len(broken)} tests that passed before the patch fail with it, such as {broken[0]}." if broken else ""
+        if broken and len(broken) <= 20:  # Run them again alone: some tests fail at random.
+            alone = self.tests.run(candidate.changes, broken)
+            broken = [t for t in broken if t not in alone.passed]
+            feedback = ("These tests passed before the patch and fail with it. A test that demands the very behaviour "
+                        f"the issue wants changed is out of date; all others must keep passing:\n\n{alone.failures()}")
+        candidate.broken_tests, candidate.feedback = broken, feedback if broken else ""
+
+    def _check_issue(self, candidate: Candidate) -> None:
+        run = self.run_issue_test(candidate)
+        candidate.fixes_issue = run.all_passed
+        candidate.issue_failures = sorted((self.issue_test.passed | self.issue_test.failed) - run.passed)
+        if not candidate.broken_tests:
+            candidate.feedback = "" if run.all_passed else (
+                "A test written from the issue still fails. Ignore it only if it demands something "
+                f"the issue does not ask for:\n\n{run.failures()}")
+
+    def _discount_impossible_tests(self, different: list[Candidate]) -> None:
+        """Do not count a test written from the issue that not one of several patches passes.
+
+        It probably demands a detail the issue never mentions. This needs another test
+        that shows the bug and that some patch does pass.
+        """
+        impossible = set.intersection(*(set(c.issue_failures) for c in different)) if len(different) > 1 else set()
+        if self.issue_test and not self.issue_test.failed - impossible:
+            impossible = set()
+        for candidate in different:
+            if candidate.issue_failures:
+                candidate.fixes_issue = set(candidate.issue_failures) <= impossible

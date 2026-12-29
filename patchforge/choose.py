@@ -5,6 +5,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 
+_FEW = 3  # So many more broken tests may still be outdated ones.
 
 @dataclass
 class Candidate:
@@ -40,14 +41,15 @@ def choose(candidates: list[Candidate],
            judge: Callable[[list[Candidate]], Candidate | None] | None = None) -> tuple[Candidate | None, str, str]:
     """Return (best, confidence, reason).
 
-    Fewest broken tests comes first. The issue-derived test then narrows the
-    choice but never rejects every patch, because the model that wrote it may
-    have misread the issue. If different patches are still equal, ``judge`` compares
-    them; without its verdict agreement between candidates, then size, decide.
+    Fewest broken tests comes first, then the test written from the issue. That
+    test never rejects every patch, because the model that wrote it may have misread
+    the issue. When tests cannot tell, ``judge`` compares the patches; without its
+    verdict agreement between candidates, then size, decide.
 
-    Some tests demand the very behaviour the issue complains about, so the right
+    Some old tests demand the very behaviour the issue complains about, so the right
     fix breaks them. Tests that every one of several different patches breaks while
-    passing the issue test are taken for such tests and do not count.
+    passing the issue test are taken for such tests and do not count. A single patch
+    that passes the issue test but breaks a few more old tests is left to the judge.
     """
     pool = [c for c in candidates if c.usable]
     if not pool:
@@ -56,34 +58,48 @@ def choose(candidates: list[Candidate],
     for candidate in pool:
         candidate.votes = votes[candidate.normalized]
 
-    reasons = []
     tested = [c for c in pool if c.broken_tests is not None]
     fixing = {c.normalized: set(c.broken_tests) for c in tested if c.fixes_issue}
     outdated = set.intersection(*fixing.values()) if len(fixing) > 1 else set()
 
     def broken(candidate: Candidate) -> int:
-        return len(set(candidate.broken_tests) - outdated)
+        return len(set(candidate.broken_tests or ()) - outdated)
 
+    rivals = []
     if tested:
         fewest = min(map(broken, tested))
         pool = [c for c in tested if broken(c) == fewest]
-        reasons.append("breaks no existing test" if fewest == 0 else f"breaks the fewest existing tests ({fewest})")
+        rivals = [c for c in tested if c.fixes_issue and fewest < broken(c) <= fewest + _FEW]
+    if passing := [c for c in pool if c.fixes_issue]:
+        pool, rivals = passing, []
+
+    def order(candidate: Candidate) -> tuple[int, int, int]:
+        return -candidate.votes, _size(candidate.diff), candidate.index
+
+    pool = sorted(pool, key=order) + sorted(rivals, key=order)
+    different: dict[str, Candidate] = {}
+    for candidate in pool:
+        different.setdefault(candidate.normalized, candidate)
+    verdict = judge(list(different.values())) if judge and len(different) > 1 else None
+    best = verdict or pool[0]
+
+    reasons = []
+    if best.broken_tests is not None:
+        count = broken(best)
+        reasons.append("breaks no existing test" if count == 0 else f"breaks {count} existing tests" if best in rivals
+                       else f"breaks the fewest existing tests ({count})")
         if outdated:
             reasons[-1] += f" (not counting {len(outdated)} that every patch breaks that passes the issue test)"
-    if fixing := [c for c in pool if c.fixes_issue]:
-        pool = fixing
-        failures = len(fixing[0].issue_failures)
-        reasons.append("passes the test written from the issue" + (f" (not counting {failures} that no patch passes)" if failures else ""))
-    pool.sort(key=lambda c: (-c.votes, _size(c.diff), c.index))
-    different = [c for i, c in enumerate(pool) if c.normalized not in {other.normalized for other in pool[:i]}]
-    best = pool[0]
-    if judge and len(different) > 1 and (verdict := judge(different)):
-        best = verdict
-        reasons.append(f"a model preferred it to {len(different) - 1} other patches that do equally well")
+    if best.fixes_issue:
+        reasons.append("passes the test written from the issue")
+        if best.issue_failures:
+            reasons[-1] += f" (not counting {len(best.issue_failures)} that no patch passes)"
+    if verdict:
+        reasons.append(f"a model preferred it to {len(different) - 1} other patches that tests cannot rule out")
     elif best.votes > 1:
         reasons.append(f"{best.votes} candidates agree")
 
-    clean = best.broken_tests is not None and not broken(best)
+    clean = best.broken_tests is not None and broken(best) == 0
     certain = best.fixes_issue and not best.issue_failures and not outdated
     confidence = "low" if not clean else "high" if certain else "medium"
     return best, confidence, "; ".join(reasons) or "only checked that it applies; no tests were run"

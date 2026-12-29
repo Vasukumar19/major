@@ -15,7 +15,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-_PYTEST = ["-m", "pytest", "-q", "-rA", "--tb=short", "-p", "no:cacheprovider", "--continue-on-collection-errors"]
+# Names of passed tests, but not what they print: it would drown the errors.
+_PYTEST = ["-m", "pytest", "-q", "-rap", "--show-capture=no", "--tb=short", "-p", "no:cacheprovider",
+           "--continue-on-collection-errors"]
 
 
 class CheckError(RuntimeError):
@@ -41,13 +43,19 @@ class TestRun:
         """False when pytest could not run the tests properly, e.g. because of an import error."""
         return not self.timed_out and self.exit_code in (0, 1) and not self.errors
 
+    @property
+    def error_lines(self) -> frozenset[str]:
+        """The errors and failed comparisons, as pytest shows them."""
+        return frozenset(re.findall(r"^E {3}(\S.*)", self.output, re.M))
+
     def failures(self, limit: int = 2500) -> str:
         """The part of the output that explains what went wrong."""
         if self.timed_out:
             return "The tests did not finish in time."
-        text = self.output.partition("short test summary info")[0]
+        text = self.output.rpartition("short test summary info")[0] or self.output
         start = max(text.find(" FAILURES "), text.find(" ERRORS "))
-        return text[max(start, 0):].strip("= \n")[-limit:]
+        text = re.split(r"^=+ warnings summary ", text[max(start, 0):], maxsplit=1, flags=re.M)[0]
+        return text.strip("= \n")[-limit:]
 
 
 class TestRunner(Protocol):

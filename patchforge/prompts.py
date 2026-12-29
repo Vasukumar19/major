@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 
+from .choose import Candidate
 from .finder import CodeUnit, Finder
 
 SYSTEM = """You are an experienced Python engineer fixing a bug in an existing library.
@@ -244,23 +245,38 @@ First explain in one or two sentences what is still wrong. Then write the comple
 {_EDIT_FORMAT}"""
 
 
-def judge_prompt(issue: str, diffs: list[str], budget: int) -> str:
+def judge_prompt(issue: str, rivals: list[Candidate], budget: int) -> str:
     """Ask for the best of several patches. ``budget`` caps the characters used by all of them."""
-    share = budget // len(diffs)
-    patches = "\n\n".join(f"Patch {n}:\n```diff\n{clip(diff, share)}\n```" for n, diff in enumerate(diffs, 1))
+    share = budget // len(rivals)
+    results = [_test_results(c, share // 4) for c in rivals]
+    equal = len(set(results)) == 1
+    patches = "\n\n".join(f"Patch {n}:\n```diff\n{clip(c.diff, share // 2)}\n```" + ("" if equal else f"\n{result}")
+                          for n, (c, result) in enumerate(zip(rivals, results), 1))
+    evidence = ("They do equally well on the tests that could be run." if equal else
+                "The test results are clues, not proof. An old test may demand the very behaviour the issue wants changed. "
+                "The test written from the issue may demand something the issue does not ask for.")
     return f"""A user reported this issue:
 
 <issue>
 {issue}
 </issue>
 
-Several patches were written for it. They do equally well on the tests that could be run:
+Several patches were written for it. {evidence}
 
 {patches}
 
 Which patch is the best complete fix? Judge by what the issue asks for: the cause of the bug, the behaviour, output or message it wants, and cases that a user would run into next. A patch that only hides the problem is worse than one that solves it.
 Compare the patches in at most five sentences. Then write the number of the best one on the last line, in this form:
 BEST: 1"""
+
+
+def _test_results(candidate: Candidate, limit: int) -> str:
+    """One patch's test results in words."""
+    issue_test = {None: "", True: "It passes the test written from the issue. ", False: "It fails the test written from the issue. "}
+    broken = candidate.broken_tests
+    old_tests = "" if broken is None else "It breaks no old test." if not broken else f"It breaks {len(broken)} old tests."
+    output = f"\n{clip(candidate.feedback, limit)}" if candidate.feedback else ""
+    return f"Test results: {issue_test[candidate.fixes_issue]}{old_tests}{output}"
 
 
 def parse_verdict(reply: str) -> int:
@@ -283,6 +299,7 @@ The code it is probably about:
 {sample}
 Write a pytest file, {test_path}, that shows the bug:
 - It must fail on the current code because of the bug, and pass once the bug is fixed.
+- Trigger the bug the way the issue does. Do not build internal objects by hand if a public function or command does the same.
 - Check the behaviour the issue asks for. Do not check internal details of one particular fix. In printed output, check only the part the issue is about.
 - If the issue asks for something new, import it inside the test function, so that the file can be loaded before it exists.
 - Do not use the network, sleep, or files outside a temporary folder. Use a small stand-in object where a real one would need them.
@@ -304,6 +321,33 @@ You answered:
 {clip(problem, limit // 2)}
 
 Send the complete corrected file."""
+
+
+def review_test_prompt(issue: str, context: str, test_path: str, code: str, output: str, limit: int) -> str:
+    """Ask whether a test is wrong that no patch passes. ``limit`` caps the characters of the test and its output."""
+    return f"""A user reported this issue:
+
+<issue>
+{issue}
+</issue>
+
+The code it is probably about, before any change:
+
+{context}
+
+This test, {test_path}, was written to show the bug:
+
+```python
+{clip(code, limit // 2)}
+```
+
+Several patches were written for the issue. Every one of them fails this test, the best one like this:
+
+{clip(output, limit // 2)}
+
+Either the patches are wrong, or the test is. A test is wrong if it uses the code incorrectly, so that no patch could ever pass, or if it demands something the issue does not ask for.
+
+First explain in one or two sentences which it is. If the test is right, write only KEEP after that. If it is wrong, write the complete corrected file in one ```python block. It must still fail on the code before any change, because of the bug."""
 
 
 def parse_code_block(reply: str) -> str:

@@ -18,7 +18,6 @@ import logging
 import math
 import os
 import re
-import socket
 import threading
 import time
 import urllib.error
@@ -295,7 +294,8 @@ def _stream(name: str, url: str, body: dict, headers: dict, start_s: float, limi
         reason = getattr(exc, "reason", exc)
         if isinstance(reason, TimeoutError):
             raise ModelSlow(f"{name}: no answer in time") from exc
-        kind = ModelError if isinstance(reason, (ConnectionRefusedError, socket.gaierror)) else ModelBusy
+        # A local service that is not running will not appear; a lost connection to the internet comes back.
+        kind = ModelError if name.startswith("ollama:") and isinstance(reason, ConnectionRefusedError) else ModelBusy
         raise kind(f"{name}: {type(reason).__name__}: {reason}") from exc
     if not parts:
         raise ModelBusy(f"{name}: empty answer")
