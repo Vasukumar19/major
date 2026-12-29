@@ -328,12 +328,21 @@ def test_a_stuck_model_is_given_up_on(server):
 
 
 def test_an_answer_that_is_all_thinking_counts_as_no_answer(server):
-    server.replies += [(200, [event(finish="length")]), (200, [event("half"), event(finish="length")])]
-    model = HostedModel("x", "m", server.url, "k", options={"reasoning": {"effort": "low"}})
+    little, off = {"effort": "low"}, {"enabled": False}
+    server.replies += [
+        (200, [event(finish="length")]),
+        (200, [event("half"), event(finish="length")]),
+        (400, ["Reasoning is mandatory for this endpoint"]),
+        (200, [event("ok"), event(finish="stop")]),
+    ]
+    model = HostedModel("x", "m", server.url, "k", options={"reasoning": little})
     with pytest.raises(ModelSlow, match="for thinking"):
         model.ask("p")
     assert model.ask("p") == Answer("half", "x", cut_off=True)
-    assert server.requests[0]["reasoning"] == {"effort": "low"}
+    with pytest.raises(ModelSlow, match="mandatory"):  # It stays in the team, thinking a little again.
+        model.ask("p")
+    assert model.ask("p").text == "ok"
+    assert [r["reasoning"] for r in server.requests] == [little, off, off, little]
 
 
 def test_errors_are_sorted_into_temporary_and_final(server):

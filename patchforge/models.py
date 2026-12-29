@@ -28,6 +28,11 @@ from typing import Protocol
 
 logger = logging.getLogger(__name__)
 
+# Settings of OpenRouter. Some free models otherwise think until they reach the
+# length limit and never answer; others do not allow switching it off.
+_THINK_LITTLE = {"reasoning": {"effort": "low"}}
+_THINK_NOT = {"reasoning": {"enabled": False}}
+
 
 
 class ModelError(RuntimeError):
@@ -83,14 +88,22 @@ class HostedModel:
             **self.options,
         }
         text, usage, finish = [], {}, ""
-        for part in _stream(self.name, self.url, body, {"Authorization": f"Bearer {self.key}"}, self.start_s, self.limit_s):
-            usage = part.get("usage") or usage
-            for choice in part.get("choices") or []:
-                text.append((choice.get("delta") or {}).get("content") or "")
-                finish = choice.get("finish_reason") or finish
+        try:
+            for part in _stream(self.name, self.url, body, {"Authorization": f"Bearer {self.key}"}, self.start_s, self.limit_s):
+                usage = part.get("usage") or usage
+                for choice in part.get("choices") or []:
+                    text.append((choice.get("delta") or {}).get("content") or "")
+                    finish = choice.get("finish_reason") or finish
+        except ModelError as exc:
+            if self.options == _THINK_NOT and "easoning" in str(exc):
+                self.options = _THINK_LITTLE
+                raise ModelSlow(str(exc)) from exc
+            raise
         answer = Answer("".join(text), self.name, int(usage.get("prompt_tokens") or 0),
                         int(usage.get("completion_tokens") or 0), finish == "length")
         if answer.cut_off and not answer.text.strip():
+            if self.options == _THINK_LITTLE:
+                self.options = _THINK_NOT
             raise ModelSlow(f"{self.name}: used all {max_tokens} tokens for thinking and gave no answer")
         return answer
 
@@ -190,9 +203,7 @@ def _build(name: str, num_ctx: int) -> Model:
     key = os.getenv(variable, "")
     if not key and url.startswith("https://"):
         raise ValueError(f"{name} needs an API key in the environment variable {variable}.")
-    # Free models otherwise think for minutes, and may reach the length limit before they answer.
-    options = {"reasoning": {"effort": "low"}} if service == "openrouter" else {}
-    return HostedModel(name, model, url, key, options=options)
+    return HostedModel(name, model, url, key, options=_THINK_LITTLE if service == "openrouter" else None)
 
 
 def _messages(system: str, prompt: str) -> list[dict]:
