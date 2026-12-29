@@ -1,0 +1,179 @@
+"""V3: finding code and applying model edits."""
+import subprocess
+
+import pytest
+
+from patchforge.v3 import prompts
+from patchforge.v3.edits import Edit, apply_edits, normalized, parse_edits, unified_diff
+from patchforge.v3.finder import Finder, list_units, tokenize
+from patchforge.v3.snapshot import RepoSnapshot, is_source_file, is_test_file
+
+CART = '''import math
+
+
+class Cart:
+    """Holds items."""
+
+    def __init__(self):
+        self.items = []
+
+    @property
+    def total(self):
+        return sum(self.items)
+
+    def apply_discount(self, percent):
+        return self.total * percent / 100
+
+
+def round_up(value):
+    return math.ceil(value)
+'''
+FILES = {
+    "shop/cart.py": CART,
+    "shop/mail.py": "def send_mail(address):\n    return address\n",
+    "tests/test_cart.py": "def test_discount():\n    assert True\n",
+    "tests/test_mail.py": "def test_mail():\n    assert True\n",
+    "setup.py": "discount = 'discount discount discount'\n",
+}
+
+
+def test_finder_ranks_matching_source_and_ignores_tests_and_setup():
+    ranked = [r.path for r in Finder(RepoSnapshot(FILES)).rank_files("Cart discount is wrong")]
+    assert ranked == ["shop/cart.py", "shop/mail.py"]
+
+
+def test_test_files_named_after_the_target_come_first():
+    finder = Finder(RepoSnapshot(FILES))
+    assert finder.rank_tests("discount", ["shop/mail.py"])[0] == "tests/test_mail.py"
+
+
+def test_function_ranking_and_line_ranges():
+    finder = Finder(RepoSnapshot(FILES))
+    assert finder.rank_units("apply discount percent", ["shop/cart.py"])[0].name == "Cart.apply_discount"
+    units = {u.name: u for u in list_units("shop/cart.py", CART)}
+    assert finder.unit_text(units["Cart.total"]).lstrip().startswith("@property")
+    assert "def " not in finder.unit_text(units["Cart"])
+
+
+def test_units_inside_conditionals_are_listed_and_bad_syntax_is_harmless():
+    text = "try:\n    import x\nexcept ImportError:\n    def fallback():\n        pass\n"
+    assert [u.name for u in list_units("a.py", text)] == ["fallback"]
+    assert list_units("a.py", "print 'python 2'\n") == []
+
+
+def test_tokenize_splits_identifiers():
+    assert {"httpadapter", "adapter", "max_retries", "retries"} <= set(tokenize("HTTPAdapter max_retries"))
+
+
+@pytest.mark.parametrize("path,source,test", [
+    ("src/pkg/core.py", True, False), ("tests/test_a.py", False, True), ("test_requests.py", False, True),
+    ("testing/python/collect.py", False, False), ("docs/test_x.py", False, False), ("conftest.py", False, False),
+])
+def test_file_kinds(path, source, test):
+    assert (is_source_file(path), is_test_file(path)) == (source, test)
+
+
+def test_git_and_folder_snapshots_agree_including_odd_bytes(tmp_path):
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg/a.py").write_bytes(b"# caf\xe9\r\nx = 1\r\n")
+    (tmp_path / "pkg/empty.py").write_bytes(b"")
+    git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "."], check=True)
+    subprocess.run([*git, "commit", "-qm", "x"], check=True)
+    from_git = RepoSnapshot.from_git(tmp_path, "HEAD")
+    assert from_git.files == RepoSnapshot.from_dir(tmp_path).files
+    assert from_git.files["pkg/a.py"].encode("utf-8", "surrogateescape") == b"# caf\xe9\r\nx = 1\r\n"
+
+
+def reply(search, replace, path="shop/cart.py"):
+    return f"Cause.\n\n### {path}\n<<<<<<< SEARCH\n{search}\n=======\n{replace}\n>>>>>>> REPLACE\n"
+
+
+def edit(search, replace, path="shop/cart.py", files=FILES):
+    edits, errors = parse_edits(reply(search, replace, path))
+    assert not errors
+    return apply_edits(files, edits)
+
+
+OLD = "        return self.total * percent / 100"
+NEW = "        return self.total * (100 - percent) / 100"
+
+
+def test_exact_edit_produces_a_patch_git_accepts(tmp_path):
+    result = edit(OLD, NEW)
+    assert result.ok
+    diff = unified_diff(FILES, result.changed)
+    target = tmp_path / "shop/cart.py"
+    target.parent.mkdir()
+    target.write_bytes(CART.encode())
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "apply", "-"], input=diff.encode(), cwd=tmp_path, check=True)
+    assert target.read_bytes().decode() == result.changed["shop/cart.py"]
+
+
+def test_patch_for_a_file_without_final_newline_or_with_form_feeds(tmp_path):
+    files = {"a.py": "x = 1\n\x0c\ny = 2"}
+    changed = apply_edits(files, [Edit("a.py", "y = 2", "y = 3")]).changed
+    (tmp_path / "a.py").write_bytes(files["a.py"].encode())
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "apply", "-"], input=unified_diff(files, changed).encode(), cwd=tmp_path, check=True)
+    assert (tmp_path / "a.py").read_bytes() == b"x = 1\n\x0c\ny = 3"
+
+
+def test_wrong_indent_and_wrong_file_name_are_tolerated():
+    result = edit(OLD.strip(), NEW.strip(), path="shop/mail.py")
+    assert NEW in result.changed["shop/cart.py"]
+
+
+def test_blank_lines_around_search_do_not_eat_code():
+    result = edit("\n" + OLD + "\n", NEW)
+    assert result.ok and NEW in result.changed["shop/cart.py"]
+
+
+def test_windows_line_endings_are_kept():
+    files = {"shop/cart.py": CART.replace("\n", "\r\n")}
+    text = edit(OLD, NEW, files=files).changed["shop/cart.py"]
+    assert NEW in text and "\n" not in text.replace("\r\n", "")
+
+
+@pytest.mark.parametrize("search,replace,path,expected", [
+    (OLD, OLD, "shop/cart.py", "identical"),
+    ("    return self.totl * percent / 100", NEW, "shop/cart.py", "Did you mean"),
+    (OLD, "        return (", "shop/cart.py", "not valid Python"),
+    ("def test_discount():", "def test_x():", "tests/test_cart.py", "test or support file"),
+    ("", NEW, "shop/cart.py", "empty"),
+])
+def test_bad_edits_explain_themselves(search, replace, path, expected):
+    result = edit(search, replace, path)
+    assert not result.ok and expected in result.errors[0]
+
+
+def test_ambiguous_search_is_rejected():
+    result = apply_edits({"a.py": "x = 1\ny = 2\nx = 1\n"}, [Edit("a.py", "x = 1", "x = 3")])
+    assert "appears 2 times" in result.errors[0]
+
+
+def test_unfinished_and_missing_blocks_are_reported():
+    assert "not finished" in parse_edits("<<<<<<< SEARCH\nx\n=======\ny")[1][0]
+    assert "no SEARCH/REPLACE" in parse_edits("I would change the function.")[1][0]
+
+
+def test_votes_ignore_comments_and_layout():
+    assert normalized({"a.py": "x = 1  # one\n"}) == normalized({"a.py": "x  =  1\n"})
+    assert normalized({"a.py": "x = 1\n"}) != normalized({"a.py": "x = 2\n"})
+
+
+def test_picks_must_exist():
+    finder = Finder(RepoSnapshot(FILES))
+    text = "1. `shop/cart.py::Cart.apply_discount`\nshop/cart.py::Cart.nope\nother.py::x\ncart.py::round_up"
+    assert [u.name for u in prompts.parse_picks(text, finder, ["shop/cart.py"])] == ["Cart.apply_discount", "round_up"]
+
+
+def test_long_files_are_cut_to_the_functions_that_matter():
+    filler = "\n\n".join(f"def helper_{i}(a):\n    return a + {i}" for i in range(400))
+    finder = Finder(RepoSnapshot({"shop/cart.py": CART + "\n\n" + filler + "\n"}))
+    pick = next(u for u in finder.units("shop/cart.py") if u.name == "Cart.apply_discount")
+    context = prompts.code_context(finder, "discount", ["shop/cart.py"], [pick], 1500)
+    assert OLD in context and "class Cart:" in context and "lines not shown" in context
+    assert len(context) <= 1500

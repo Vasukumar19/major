@@ -1,0 +1,65 @@
+{
+  "_about": "Source files changed by the real upstream fix of each task, read from the upstream pull requests. For scoring the finder only; the engine must never read this file.",
+  "files": {
+    "pallets__flask-4045": [
+      "src/flask/blueprints.py"
+    ],
+    "pallets__flask-4992": [
+      "src/flask/config.py"
+    ],
+    "pallets__flask-5063": [
+      "src/flask/cli.py"
+    ],
+    "psf__requests-1963": [
+      "requests/sessions.py"
+    ],
+    "psf__requests-2148": [
+      "requests/models.py"
+    ],
+    "psf__requests-2317": [
+      "requests/sessions.py"
+    ],
+    "psf__requests-2674": [
+      "requests/adapters.py"
+    ],
+    "psf__requests-3362": [
+      "requests/utils.py"
+    ],
+    "psf__requests-863": [
+      "requests/models.py"
+    ],
+    "pylint-dev__pylint-5859": [
+      "pylint/checkers/misc.py"
+    ],
+    "pylint-dev__pylint-7114": [
+      "pylint/lint/expand_modules.py"
+    ],
+    "pylint-dev__pylint-7228": [
+      "pylint/config/argument.py"
+    ],
+    "pytest-dev__pytest-5103": [
+      "src/_pytest/assertion/rewrite.py"
+    ],
+    "pytest-dev__pytest-5221": [
+      "src/_pytest/python.py"
+    ],
+    "pytest-dev__pytest-5227": [
+      "src/_pytest/logging.py"
+    ],
+    "pytest-dev__pytest-5495": [
+      "src/_pytest/assertion/util.py"
+    ],
+    "pytest-dev__pytest-5692": [
+      "src/_pytest/junitxml.py"
+    ],
+    "pytest-dev__pytest-7220": [
+      "src/_pytest/nodes.py"
+    ],
+    "pytest-dev__pytest-7373": [
+      "src/_pytest/mark/evaluate.py"
+    ],
+    "pytest-dev__pytest-7490": [
+      "src/_pytest/skipping.py"
+    ]
+  }
+}

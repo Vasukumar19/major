@@ -11,6 +11,25 @@ PatchForge shifts automated repair away from unconstrained multi-turn chat agent
 
 ---
 
+## V3 (new, not benchmarked yet)
+
+V3 is a smaller engine with four steps: find the code, write several patches,
+check each one with tests, choose the best. It never sees benchmark hints or
+official test names. See [docs/V3_DESIGN.md](docs/V3_DESIGN.md).
+
+It does not need a local model. With a free OpenRouter or Gemini key in `.env`:
+
+```bash
+python scripts/run_v3.py --model openrouter:MODEL:free --instance psf__requests-2148
+```
+
+Replace `MODEL` with a name from https://openrouter.ai/models. Docker must be running;
+add `--no-tests` to try it without Docker.
+
+The benchmark numbers below are for V1 only.
+
+---
+
 ## 1. Executive Summary & Capabilities
 
 - **Deterministic Repository Intelligence**: AST symbol extraction, Call/Import/Heritage Code Graphs, and Test Graph mapping which links assertions and failure traces directly to candidate edit sites.

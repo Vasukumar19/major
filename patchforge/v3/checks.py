@@ -1,0 +1,163 @@
+"""Run tests against a patch without ever touching the user's checkout."""
+from __future__ import annotations
+
+import io
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+from patchforge.v2.workspaces import WorkspaceManager
+
+_PYTEST = ["-m", "pytest", "-q", "-rA", "--tb=short", "-p", "no:cacheprovider"]
+
+
+class CheckError(RuntimeError):
+    """Tests could not be run at all (for example, Docker is not available)."""
+
+
+@dataclass(frozen=True)
+class TestRun:
+    __test__ = False
+    passed: frozenset[str]
+    exit_code: int | None
+    output: str
+    timed_out: bool = False
+
+    @property
+    def all_passed(self) -> bool:
+        return self.exit_code == 0 and bool(self.passed)
+
+    @property
+    def tests_ran(self) -> bool:
+        """False when pytest stopped before running tests, e.g. on an import error."""
+        return not self.timed_out and self.exit_code in (0, 1)
+
+
+class TestRunner(Protocol):
+    __test__ = False
+
+    def run(self, changes: dict[str, str], test_files: list[str]) -> TestRun:
+        """Run ``test_files`` on the original code with ``changes`` (path -> text) on top."""
+
+
+def parse_run(output: str, exit_code: int | None, timed_out: bool = False) -> TestRun:
+    # Only the final summary counts: a test may print lines that look like results.
+    summary = output.rpartition("short test summary info")[2] if "short test summary info" in output else ""
+    passed = frozenset(m.strip() for m in re.findall(r"^PASSED (.+)$", summary, re.M))
+    return TestRun(passed, exit_code, output, timed_out)
+
+
+class DockerTestRunner:
+    """Runs tests in a prepared image whose repository is at /testbed.
+
+    Changed files are streamed in as a tar archive, so nothing is mounted from
+    the host, and the container has no network and is deleted afterwards.
+    """
+
+    _SCRIPT = (
+        "tar -xf - -C /testbed && cd /testbed && "
+        'export PATH=/opt/miniconda3/envs/testbed/bin:$PATH && exec python "$@"'
+    )
+
+    def __init__(self, image: str, timeout_s: int = 300, pull_timeout_s: int = 1800):
+        self.image = image
+        self.timeout_s = timeout_s
+        self.pull_timeout_s = pull_timeout_s
+        command = os.getenv("PATCHFORGE_DOCKER_COMMAND", "").strip()
+        self.docker = shlex.split(command, posix=os.name != "nt") if command else ["docker"]
+        self._ready = False
+
+    @staticmethod
+    def image_for(instance_id: str) -> str:
+        return f"swebench/sweb.eval.x86_64.{instance_id.lower().replace('__', '_1776_')}:latest"
+
+    def prepare(self) -> None:
+        """Download the image if needed, so that a download never counts as test time."""
+        if self._ready:
+            return
+        if self._docker(["image", "inspect", self.image], 60).returncode != 0:
+            pull = self._docker(["pull", "-q", self.image], self.pull_timeout_s)
+            if pull.returncode != 0:
+                raise CheckError(f"Could not get the image {self.image}: {pull.stderr.decode(errors='replace').strip()[-400:]}")
+        self._ready = True
+
+    def _docker(self, args: list[str], timeout_s: int) -> subprocess.CompletedProcess:
+        try:
+            return subprocess.run([*self.docker, *args], capture_output=True, timeout=timeout_s)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise CheckError(f"Docker did not answer: {exc}") from exc
+
+    def run(self, changes: dict[str, str], test_files: list[str]) -> TestRun:
+        self.prepare()
+        name = f"patchforge-{uuid.uuid4().hex[:12]}"
+        command = [
+            *self.docker, "run", "--rm", "-i", "--name", name, "--network", "none", "--pids-limit", "1024",
+            self.image, "sh", "-c", self._SCRIPT, "sh", *_PYTEST, *test_files,
+        ]
+        try:
+            done = subprocess.run(command, input=_tar(changes), capture_output=True, timeout=self.timeout_s)
+        except subprocess.TimeoutExpired as exc:
+            # Killing the docker client leaves the container running.
+            self._docker(["rm", "-f", name], 60)
+            return parse_run(_text(exc.stdout, exc.stderr), None, timed_out=True)
+        except OSError as exc:
+            raise CheckError(f"Could not start Docker: {exc}") from exc
+        output = _text(done.stdout, done.stderr)
+        if done.returncode in (125, 126, 127):  # Docker's own failures, not pytest's.
+            raise CheckError(f"The test container did not start: {output.strip()[-400:]}")
+        return parse_run(output, done.returncode)
+
+
+class LocalTestRunner:
+    """Runs tests on this machine in a temporary copy. Only for code you trust."""
+
+    def __init__(self, repo_dir: str | Path, *, allow_host_execution: bool = False, timeout_s: int = 120):
+        if not allow_host_execution:
+            raise PermissionError("Running a repository's code on this machine must be allowed explicitly")
+        self.repo_dir = Path(repo_dir)
+        self.timeout_s = timeout_s
+
+    def run(self, changes: dict[str, str], test_files: list[str]) -> TestRun:
+        folder = tempfile.mkdtemp(prefix="patchforge-v3-")
+        try:
+            manager = WorkspaceManager(folder)
+            workspace = manager.create(self.repo_dir, base_revision="")
+            for path, text in changes.items():
+                target = manager.resolve_file(workspace, path)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(text.encode("utf-8", "surrogateescape"))
+            env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+            try:
+                done = subprocess.run([sys.executable, *_PYTEST, *test_files], cwd=workspace.root,
+                                      env=env, capture_output=True, timeout=self.timeout_s)
+            except subprocess.TimeoutExpired as exc:
+                return parse_run(_text(exc.stdout, exc.stderr), None, timed_out=True)
+            return parse_run(_text(done.stdout, done.stderr), done.returncode)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def _tar(files: dict[str, str]) -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        for path, text in sorted(files.items()):
+            if path.startswith("/") or ".." in path.split("/"):
+                raise ValueError(f"Path leaves the repository: {path}")
+            data = text.encode("utf-8", "surrogateescape")
+            info = tarfile.TarInfo(path)
+            info.size, info.mode = len(data), 0o644
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+def _text(*parts: bytes | None) -> str:
+    return "\n".join((p or b"").decode("utf-8", "replace") for p in parts)
