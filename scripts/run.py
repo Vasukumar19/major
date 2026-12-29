@@ -91,6 +91,7 @@ def main(argv: list[str] | None = None) -> int:
 
     wanted = cohort() if args.cohort else args.instance
     rows = _rows(wanted, args.dataset)
+    engine = _engine_version()
     one_clone = threading.Lock()
 
     def work(instance_id: str) -> Report:
@@ -103,6 +104,7 @@ def main(argv: list[str] | None = None) -> int:
                 history = ensure_history(task.repo, ROOT / "repos/history")
             snapshot = RepoSnapshot.from_git(history, task.base_commit)
             report = Runner(models, model_name, None if args.no_tests else docker, config).run(task, snapshot)
+            report.engine = engine
         report.save(args.out)  # Saved before scoring: the patch can no longer change.
         # Only a finished run is scored: one that is repeated later must not get a second chance.
         if args.score and report.complete and report.patch and (report.official or {"infra_failure": True})["infra_failure"]:
@@ -141,6 +143,14 @@ def _rows(wanted: list[str], dataset: str) -> dict[str, dict]:
     return rows
 
 
+def _engine_version() -> str:
+    """The commit of this code, with a mark if files were changed since."""
+    def git(*command: str) -> str:
+        return subprocess.run(["git", "-C", str(ROOT), *command], capture_output=True, text=True).stdout.strip()
+
+    return git("rev-parse", "--short", "HEAD") + (" with changes" if git("status", "--porcelain", "patchforge", "scripts") else "")
+
+
 def _outcome(report: Report) -> str:
     if not report.complete:
         return "unfinished"
@@ -155,7 +165,8 @@ def _outcome(report: Report) -> str:
 
 def _summary(reports: list[Report], planned: int, scored: bool) -> str:
     """The results so far as a table, ready for a report."""
-    lines = [f"Models: {reports[0].model}", "", "| Task | Result | Target tests | Other tests | Confidence | Model calls | Minutes |",
+    lines = [f"Models: {reports[0].model}", "", f"Engine version: {', '.join(sorted({r.engine or 'unknown' for r in reports}))}", "",
+             "| Task | Result | Target tests | Other tests | Confidence | Model calls | Minutes |",
              "|---|---|---|---|---|---|---|"]
     for r in reports:
         groups = [r.official[k] if r.official else None for k in ("fail_to_pass", "pass_to_pass")]

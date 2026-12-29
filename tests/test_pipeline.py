@@ -1,4 +1,5 @@
 """checking, choosing, model calls and the whole pipeline with a scripted model."""
+import importlib.util
 import json
 import subprocess
 import sys
@@ -7,6 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -376,6 +378,23 @@ def test_a_judge_decides_only_between_different_patches_with_equal_tests():
 @pytest.mark.parametrize(("reply", "number"), [("Patch 2 is best.\nBEST: 2", 2), ("**BEST: 1**\nno,\nBEST: **3**", 3), ("Patch 2", 0)])
 def test_the_verdict_is_read_from_the_last_line(reply, number):
     assert parse_verdict(reply) == number
+
+
+def test_results_table_tells_unscored_from_unsolved():
+    spec = importlib.util.spec_from_file_location("run_script", Path(__file__).parents[1] / "scripts/run.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+
+    def report(name, complete=True, **official):
+        groups = {"fail_to_pass": {"passed": 1, "total": 2}, "pass_to_pass": None}
+        return Report(name, "m", {}, patch="+x", complete=complete, engine="abc", official={**groups, **official} if official else None)
+
+    table = script._summary([report("a", resolved=True, infra_failure=False), report("b", resolved=False, infra_failure=False),
+                             report("c", resolved=False, infra_failure=True), report("d", complete=False)], 5, True)
+    assert [row.split(" | ")[1] for row in table.split("\n") if row[:3] in ("| a", "| b", "| c", "| d")] == [
+        "solved", "not solved", "cannot be scored here", "unfinished"]
+    assert "Officially solved: 1 of 4" in table and "Without a result yet: 2" in table and "still to run: 1" in table
+    assert "Engine version: abc\n" in table and "| 1/2 | - |" in table
 
 
 def test_only_the_summary_counts_as_results():

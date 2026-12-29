@@ -93,6 +93,7 @@ class Report:
     output_tokens: int = 0
     seconds: float = 0.0
     complete: bool = False  # False when a model outage or limit cut the run short.
+    engine: str = ""  # Git commit of the code that made this report.
     official: dict | None = None  # Filled in by the scoring step, after the patch is final.
 
     @classmethod
