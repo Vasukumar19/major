@@ -39,8 +39,8 @@ This step uses no model. Every source file gets points from four clues:
 
 For each clue the best file gets 1 point and the others a share of it. The points
 are multiplied by the weight and added up. The model then sees an outline of the
-top 8 files. The top 3 are also shown when patches are written, even if the model
-did not pick them.
+top 15 files (8 for a local model with a small context). The top 3 are also shown
+when patches are written, even if the model did not pick them.
 
 The search was measured on SWE-bench Lite. The right file is the one the real fix
 changed. The 20 cohort tasks (`data/cohort_20.txt`) were left out, because the whole
@@ -89,12 +89,13 @@ function, and it ranks functions and takes the files from that list.
 
 | Step | What happens | Code |
 |---|---|---|
-| Find | Four clues rank the files (see above); the model picks functions from an outline of the top 8 files and the names of the others | `finder.py`, `prompts.py` |
-| Prepare | Related tests run twice on the original code; only tests that pass both times count. The model writes a test from the issue and the code. It is kept only if it fails on the original code; otherwise the model is told why and tries once more | `checks.py`, `runner.py` |
+| Find | Four clues rank the files (see above); the model picks functions from an outline of the top 15 files and the names of the others | `finder.py`, `prompts.py` |
+| Prepare | Related tests run twice on the original code; only tests that pass both times count. The model writes a test from the issue and the code. It is kept only if it fails on the original code, and not with an error that existing tests show there too; otherwise the model is told why and tries once more | `checks.py`, `evidence.py`, `runner.py` |
 | Write | 5 candidates with different goals and files, as SEARCH/REPLACE edits, written at the same time by different models. A failed edit is explained and retried once; a model that names a file it was not shown gets that file | `prompts.py`, `edits.py` |
-| Check | Each candidate runs in a fresh container with no network. Tests that seem broken run again alone, because some fail at random | `checks.py` |
+| Check | Each candidate runs in a fresh container with no network. Tests that seem broken run again alone, because some fail at random | `checks.py`, `evidence.py` |
+| Review | Only if every candidate fails the test for the issue: the model sees how the best one fails and decides whether the test is wrong. A corrected test must fail on the original code too, and all candidates run against it | `runner.py` |
 | Improve | If the best candidate still fails a test, the model sees the patch and the test output and writes one more candidate. It competes with the others | `runner.py` |
-| Choose | Fewest broken tests, then passes the issue test. If different patches are still equal, a model compares them with the issue; without its verdict most votes, then smallest | `choose.py`, `prompts.py` |
+| Choose | Fewest broken tests, then passes the issue test. If tests cannot tell, a model compares the patches with the issue; without its verdict most votes, then smallest | `choose.py`, `prompts.py` |
 | Score | Optional official harness run, after the patch is saved. If it fails, the benchmark's own fix is run the same way; when that fails too, the computer is at fault and the task is reported as not scored | `score.py`, used only by `scripts/run.py` |
 
 The engine receives a `RepairTask`: id, issue text, repository and commit. It has
@@ -153,8 +154,10 @@ The first runs with free models exposed problems that scripted tests could not:
 | In pytest-6116 Gemini 4 Hydrogen answered that the right file, `main.py`, was not in its view | It now gets the file it names, once, and may then write the patch |
 | In pytest-6116 one test file could not be loaded (a package is missing in the image), and pytest then ran no test at all | The other test files still run |
 | The official solutions of 6 `requests` tasks "failed" on a computer without internet | A failed score is checked against the benchmark's own fix before it counts |
-| In pylint-6506 every patch "broke" the same two old tests, because these tests demand the crash the issue is about. The real fix breaks such tests in 2 of 12 tasks looked at | Tests that several different patches break while passing the issue test do not count |
-| In pylint-6506 the patches removed the crash, but not one printed the usage line the issue asks for | The prompt says to cover everything the issue asks for |
+| In pylint-6506 every patch "broke" the same two old tests, because these tests demand the crash the issue is about. The real fix breaks tests that pass before it in 3 of 11 tasks looked at | Tests that several different patches break while passing the issue test do not count. One such patch alone is compared with the others by a model |
+| In pylint-6506 two of the six patches removed the crash but left out the usage text the issue asks for | The prompt says to cover everything the issue asks for |
+| The test written from the issue was wrong in 3 of the first 5 tasks: twice it crashed on its own mistake, once it demanded an unrelated detail. All patches seemed to fail | Its tests count one by one, and a model reviews the test when every patch fails it |
+| The error a model should learn from was cut off behind printed output and warnings | Only errors are shown |
 
 Two tasks were lost on a detail the issue never mentions. In pytest-5692 the official
 test wants fractions of a second in a time; one of the five patches has them, but the
@@ -182,12 +185,12 @@ any of them.
 | [PatchPilot](https://github.com/ucsb-mlsec/PatchPilot) | Varies the plan (minimal, normal, general); refines using test results | Three patch styles, a second attempt that sees the test output | MIT |
 | [Aider](https://github.com/Aider-AI/aider) | Forgiving edit matching; tells the model exactly why an edit failed | Edit format, tolerant matching, "did you mean these lines" | Apache-2.0 |
 | [mini-SWE-agent](https://github.com/SWE-agent/mini-swe-agent) | Very little code; reproduces the bug before fixing it | Small size, reproduce first | MIT |
-| [AutoCodeRover](https://github.com/AutoCodeRoverSG/auto-code-rover) | A reviewer judges the patch and the test, as either may be wrong | A failing issue test never rejects every patch | Source-available: ideas only |
+| [AutoCodeRover](https://github.com/AutoCodeRoverSG/auto-code-rover) | A reviewer judges the patch and the test, as either may be wrong | A test that every patch fails is reviewed, and never rejects them all | Source-available: ideas only |
 | [LocAgent](https://github.com/gersteinlab/LocAgent) | Code graph plus a BM25 index | BM25 as the first step | Apache-2.0 |
 | [SweRank](https://github.com/SalesforceAIResearch/SweRank) | Retrieve many, then rerank | Search first, then the model picks | Non-commercial: ideas only |
 | [Graphify](https://github.com/Graphify-Labs/graphify) | Turns code into a graph of files, classes and functions without a model; finds code by the names in a question, then follows the links | Points for files that define a name from the issue | Apache-2.0 |
 | [CoSIL](https://github.com/ZhonghaoJiang/CoSIL) | Follows the call graph step by step | Not used: a simple step along the graph did not reliably help (see below) | No licence file: ideas only |
-| [Trae Agent](https://github.com/bytedance/trae-agent) | A separate agent selects among patches | Not used yet | MIT |
+| [Trae Agent](https://github.com/bytedance/trae-agent) | A separate agent selects among patches | One question to a model when tests cannot tell which patch is best | MIT |
 | [Moatless](https://github.com/aorwall/moatless-tools) | Tree search over many attempts | Not used: needs many more model calls | MIT |
 
 Three ideas from Graphify (commit 1ecd1cd, mainly `graphify/serve.py`) were tested in
