@@ -103,6 +103,11 @@ def test_test_files_without_a_target_are_ranked_by_the_issue():
     assert Finder(RepoSnapshot({})).rank_tests("mail", ["shop/mail.py"]) == []
 
 
+def test_a_helper_named_like_a_test_is_not_one():
+    files = {**FILES, "shop/testutils/mail_test.py": "class MailTest:\n    def run_test(self):\n        pass\n"}
+    assert "shop/testutils/mail_test.py" not in Finder(RepoSnapshot(files)).rank_tests("mail", ["shop/mail.py"])
+
+
 def test_function_ranking_and_line_ranges():
     finder = Finder(RepoSnapshot(FILES))
     assert finder.rank_units("apply discount percent", ["shop/cart.py"])[0].name == "Cart.apply_discount"

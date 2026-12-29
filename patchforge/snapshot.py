@@ -13,6 +13,7 @@ _NOT_SOURCE = re.compile(
 )
 _COLLECTABLE_TEST = re.compile(r"(^|/)(test_[^/]*|[^/]*_test)\.py$")
 _DOC_DIR = re.compile(r"(^|/)(docs?|examples?)/")
+_TEST_FUNCTION = re.compile(r"^\s*(async )?def test", re.M)
 
 
 def is_source_file(path: str) -> bool:
@@ -41,7 +42,8 @@ class RepoSnapshot:
 
     @property
     def test_paths(self) -> list[str]:
-        return [p for p in self.files if is_test_file(p)]
+        """Files with tests in them. Some projects also have helpers that are only named like tests."""
+        return [path for path, text in self.files.items() if is_test_file(path) and _TEST_FUNCTION.search(text)]
 
     @classmethod
     def from_dir(cls, root: str | Path) -> RepoSnapshot:
