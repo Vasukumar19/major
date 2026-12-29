@@ -83,6 +83,21 @@ Use the same list of models for the whole cohort; results from different lists
 cannot be mixed. Some free services may train on what you send. That is fine for
 these public repositories, but check before using private code.
 
+## What real runs taught
+
+The first runs with free models exposed problems that scripted tests could not:
+
+| What happened | What changed |
+|---|---|
+| The strongest free models were usually busy ("rate-limited upstream") | Several models per run; waiting comes last |
+| Nemotron 3.5 Lightning spent 16,384 tokens (201 s) thinking and gave no answer | Little thinking is asked for, and it is switched off for a model that returned nothing. The same question then took 2 s, although this small model picked the wrong file |
+| Flint 1.1 tried to run shell commands, or rambled until it was cut off; 3 of its 5 patches were lost | The prompt says there are no tools; a cut-off answer is asked for again, edits only |
+| Candidates that saw only an unrelated file were wasted in both runs | Every candidate also sees a file that was picked or ranked first |
+
+One thing no engine can fix: these models know popular projects. In one answer
+Flint tried to recall the real fix from memory. Results on SWE-bench are
+therefore partly memory, for this project and for everyone else's.
+
 ## What we learned from other projects
 
 Checked in December 2026. For Agentless, PatchPilot, Aider, mini-SWE-agent,

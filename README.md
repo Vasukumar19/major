@@ -7,9 +7,9 @@ It works with free hosted models, so you do not need a GPU or a local model.
 
 ## Status
 
-The engine is new. It is tested, and it has been run with real models on a real
-SWE-bench task (see [Results](#results)), but it has **not** been run on the full
-20-task cohort yet. There is no solve rate to quote until that is done.
+The engine is new. It has fixed one real SWE-bench task with a free model (see
+[Results](#results)), but it has **not** been run on the full 20-task cohort yet.
+There is no solve rate to quote until that is done.
 
 ## Try it
 
@@ -57,7 +57,18 @@ official tests and official results never reach it. More in [docs/DESIGN.md](doc
 
 ## Results
 
-No real result has been recorded yet.
+| Task | Result | Model | Calls | Time |
+|---|---|---|---|---|
+| psf__requests-2148 | **Fixed** | Particle-1 (free) | 8 | 17 min, mostly waiting for busy models |
+
+The patch was graded afterwards with the official test for this bug, in the
+official Docker image: it fails before the patch and passes after it, and no
+other test changed. The benchmark lists nine more target tests for this task, but they
+need the internet and could not be run. The full report is in
+[docs/runs/](docs/runs/psf__requests-2148.json).
+
+One task proves that the engine works, not how often. The same task with an
+earlier version and a weaker model (Flint 1.1) was not fixed.
 
 The older engines (V1 and V2) are kept in [`legacy/`](legacy/) for comparison.
 Their best saved result is 4 of 20, with help the benchmark does not allow. The
@@ -68,11 +79,11 @@ last version solved 1 of 20, and the answer to that one was written into its cod
 
 | Folder | Contents |
 |---|---|
-| `patchforge/` | The engine, about 1,600 lines |
+| `patchforge/` | The engine, about 1,700 lines (the old engines have 23,700) |
 | `scripts/` | `run.py` fixes bugs, `eval_finder.py` measures the file search |
 | `data/` | The 20 task names and 17 saved issue texts |
 | `tests/` | Tests of the engine; no model or Docker needed |
-| `docs/` | Design and project history |
+| `docs/` | Design, project history and reports of real runs |
 | `legacy/` | V1 and V2 with their own tests, documents and saved results |
 
 Run the tests with:

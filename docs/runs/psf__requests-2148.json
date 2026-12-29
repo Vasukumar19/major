@@ -1,0 +1,159 @@
+{
+  "instance_id": "psf__requests-2148",
+  "model": "openrouter:particle-ai/particle-1:free + openrouter:z-ai/glm-5.3:free + openrouter:prime-intellect/intellect-4:free",
+  "config": {
+    "candidates": 5,
+    "files_considered": 8,
+    "files_used": 3,
+    "edit_retries": 1,
+    "test_files": 4,
+    "issue_test_tries": 2,
+    "second_attempts": 1,
+    "baseline_runs": 2,
+    "num_ctx": 65536,
+    "max_tokens": 16384,
+    "temperature": 0.8
+  },
+  "ranked_files": [
+    "requests/models.py",
+    "requests/packages/urllib3/response.py",
+    "requests/utils.py",
+    "requests/packages/urllib3/connectionpool.py",
+    "requests/adapters.py",
+    "requests/packages/urllib3/contrib/pyopenssl.py",
+    "requests/packages/urllib3/exceptions.py",
+    "requests/packages/urllib3/util/timeout.py",
+    "requests/exceptions.py",
+    "requests/sessions.py"
+  ],
+  "picked": [
+    "requests/packages/urllib3/response.py::HTTPResponse.read",
+    "requests/models.py::Response.iter_content",
+    "requests/packages/urllib3/response.py::HTTPResponse.stream"
+  ],
+  "test_files": [
+    "test_requests.py"
+  ],
+  "issue_test": "import socket\n\nimport pytest\nimport requests\nfrom requests.models import Response\nfrom requests.packages.urllib3.response import HTTPResponse\n\n\nclass SocketErrorFile(object):\n    closed = False\n\n    def read(self, amt=None):\n        raise socket.error(104, 'Connection reset by peer')\n\n    def close(self):\n        self.closed = True\n\n    def isclosed(self):\n        return self.closed\n\n\ndef test_socket_error_is_wrapped_in_requests_exception():\n    raw = HTTPResponse(body=SocketErrorFile(), preload_content=False)\n\n    response = Response()\n    response.status_code = 200\n    response.raw = raw\n\n    with pytest.raises(requests.exceptions.RequestException):\n        response.content\n",
+  "candidates": [
+    {
+      "index": 0,
+      "style": "minimal",
+      "files_shown": [
+        "requests/packages/urllib3/response.py",
+        "requests/models.py"
+      ],
+      "model": "openrouter:particle-ai/particle-1:free",
+      "diff": "diff --git a/requests/models.py b/requests/models.py\n--- a/requests/models.py\n+++ b/requests/models.py\n@@ -19,7 +19,7 @@\n from .packages.urllib3.fields import RequestField\n from .packages.urllib3.filepost import encode_multipart_formdata\n from .packages.urllib3.util import parse_url\n-from .packages.urllib3.exceptions import DecodeError\n+from .packages.urllib3.exceptions import DecodeError, ProtocolError\n from .exceptions import (\n     HTTPError, RequestException, MissingSchema, InvalidURL,\n     ChunkedEncodingError, ContentDecodingError)\n@@ -640,6 +640,8 @@\n                     raise ChunkedEncodingError(e)\n                 except DecodeError as e:\n                     raise ContentDecodingError(e)\n+                except ProtocolError as e:\n+                    raise ChunkedEncodingError(e)\n             except AttributeError:\n                 # Standard file-like object.\n                 while True:\ndiff --git a/requests/packages/urllib3/response.py b/requests/packages/urllib3/response.py\n--- a/requests/packages/urllib3/response.py\n+++ b/requests/packages/urllib3/response.py\n@@ -1,6 +1,6 @@\n import zlib\n import io\n-from socket import timeout as SocketTimeout\n+from socket import error as SocketError, timeout as SocketTimeout\n \n from ._collections import HTTPHeaderDict\n from .exceptions import ProtocolError, DecodeError, ReadTimeoutError\n@@ -206,7 +206,7 @@\n \n                 raise ReadTimeoutError(self._pool, None, 'Read timed out.')\n \n-            except HTTPException as e:\n+            except (HTTPException, SocketError) as e:\n                 # This includes IncompleteRead.\n                 raise ProtocolError('Connection broken: %r' % e, e)\n \n",
+      "changed_files": [
+        "requests/models.py",
+        "requests/packages/urllib3/response.py"
+      ],
+      "error": "",
+      "broken_tests": [],
+      "fixes_issue": true,
+      "votes": 1,
+      "feedback": "",
+      "revises": null,
+      "replies": [
+        "The raw `socket.error` escapes because urllib3\u2019s `HTTPResponse.read` does not catch it, and Requests\u2019 `iter_content` only translates `IncompleteRead`/`DecodeError`. Catch `socket.error` in urllib3 as a `ProtocolError`, then translate that `ProtocolError` into a Requests `ChunkedEncodingError`.\n\n### requests/packages/urllib3/response.py\n<<<<<<< SEARCH\nfrom socket import timeout as SocketTimeout\n=======\nfrom socket import error as SocketError, timeout as SocketTimeout\n>>>>>>> REPLACE\n\n### requests/packages/urllib3/response.py\n<<<<<<< SEARCH\n            except HTTPException as e:\n                # This includes IncompleteRead.\n                raise ProtocolError('Connection broken: %r' % e, e)\n=======\n            except (HTTPException, SocketError) as e:\n                # This includes IncompleteRead.\n                raise ProtocolError('Connection broken: %r' % e, e)\n>>>>>>> REPLACE\n\n### requests/models.py\n<<<<<<< SEARCH\nfrom .packages.urllib3.exceptions import DecodeError\n=======\nfrom .packages.urllib3.exceptions import DecodeError, ProtocolError\n>>>>>>> REPLACE\n\n### requests/models.py\n<<<<<<< SEARCH\n                except IncompleteRead as e:\n                    raise ChunkedEncodingError(e)\n                except DecodeError as e:\n                    raise ContentDecodingError(e)\n=======\n                except IncompleteRead as e:\n                    raise ChunkedEncodingError(e)\n                except DecodeError as e:\n                    raise ContentDecodingError(e)\n                except ProtocolError as e:\n                    raise ChunkedEncodingError(e)\n>>>>>>> REPLACE"
+      ]
+    },
+    {
+      "index": 1,
+      "style": "standard",
+      "files_shown": [
+        "requests/models.py"
+      ],
+      "model": "openrouter:particle-ai/particle-1:free",
+      "diff": "diff --git a/requests/models.py b/requests/models.py\n--- a/requests/models.py\n+++ b/requests/models.py\n@@ -9,6 +9,7 @@\n \n import collections\n import datetime\n+import socket\n \n from io import BytesIO, UnsupportedOperation\n from .hooks import default_hooks\n@@ -22,7 +23,7 @@\n from .packages.urllib3.exceptions import DecodeError\n from .exceptions import (\n     HTTPError, RequestException, MissingSchema, InvalidURL,\n-    ChunkedEncodingError, ContentDecodingError)\n+    ChunkedEncodingError, ContentDecodingError, ConnectionError)\n from .utils import (\n     guess_filename, get_auth_from_url, requote_uri,\n     stream_decode_response_unicode, to_key_val_list, parse_header_links,\n@@ -640,6 +641,8 @@\n                     raise ChunkedEncodingError(e)\n                 except DecodeError as e:\n                     raise ContentDecodingError(e)\n+                except socket.error as e:\n+                    raise ConnectionError(e)\n             except AttributeError:\n                 # Standard file-like object.\n                 while True:\n",
+      "changed_files": [
+        "requests/models.py"
+      ],
+      "error": "",
+      "broken_tests": [],
+      "fixes_issue": true,
+      "votes": 1,
+      "feedback": "",
+      "revises": null,
+      "replies": [
+        "The bug occurs because `Response.iter_content()` only wraps `IncompleteRead` and `DecodeError`, letting lower-level `socket.error` exceptions escape during streaming/content consumption. Catching `socket.error` there and re-raising it as `requests.exceptions.ConnectionError` ensures requests consistently exposes its own exception hierarchy.\n\n### requests/models.py\n<<<<<<< SEARCH\nimport collections\nimport datetime\n=======\nimport collections\nimport datetime\nimport socket\n>>>>>>> REPLACE\n\n### requests/models.py\n<<<<<<< SEARCH\nfrom .exceptions import (\n    HTTPError, RequestException, MissingSchema, InvalidURL,\n    ChunkedEncodingError, ContentDecodingError)\n=======\nfrom .exceptions import (\n    HTTPError, RequestException, MissingSchema, InvalidURL,\n    ChunkedEncodingError, ContentDecodingError, ConnectionError)\n>>>>>>> REPLACE\n\n### requests/models.py\n<<<<<<< SEARCH\n                except IncompleteRead as e:\n                    raise ChunkedEncodingError(e)\n                except DecodeError as e:\n                    raise ContentDecodingError(e)\n=======\n                except IncompleteRead as e:\n                    raise ChunkedEncodingError(e)\n                except DecodeError as e:\n                    raise ContentDecodingError(e)\n                except socket.error as e:\n                    raise ConnectionError(e)\n>>>>>>> REPLACE"
+      ]
+    },
+    {
+      "index": 2,
+      "style": "thorough",
+      "files_shown": [
+        "requests/packages/urllib3/response.py",
+        "requests/models.py"
+      ],
+      "model": "openrouter:particle-ai/particle-1:free",
+      "diff": "diff --git a/requests/models.py b/requests/models.py\n--- a/requests/models.py\n+++ b/requests/models.py\n@@ -19,7 +19,7 @@\n from .packages.urllib3.fields import RequestField\n from .packages.urllib3.filepost import encode_multipart_formdata\n from .packages.urllib3.util import parse_url\n-from .packages.urllib3.exceptions import DecodeError\n+from .packages.urllib3.exceptions import DecodeError, ProtocolError\n from .exceptions import (\n     HTTPError, RequestException, MissingSchema, InvalidURL,\n     ChunkedEncodingError, ContentDecodingError)\n@@ -638,6 +638,8 @@\n                         yield chunk\n                 except IncompleteRead as e:\n                     raise ChunkedEncodingError(e)\n+                except ProtocolError as e:\n+                    raise ChunkedEncodingError(e)\n                 except DecodeError as e:\n                     raise ContentDecodingError(e)\n             except AttributeError:\ndiff --git a/requests/packages/urllib3/response.py b/requests/packages/urllib3/response.py\n--- a/requests/packages/urllib3/response.py\n+++ b/requests/packages/urllib3/response.py\n@@ -1,6 +1,6 @@\n import zlib\n import io\n-from socket import timeout as SocketTimeout\n+from socket import timeout as SocketTimeout, error as SocketError\n \n from ._collections import HTTPHeaderDict\n from .exceptions import ProtocolError, DecodeError, ReadTimeoutError\n@@ -206,7 +206,7 @@\n \n                 raise ReadTimeoutError(self._pool, None, 'Read timed out.')\n \n-            except HTTPException as e:\n+            except (HTTPException, SocketError) as e:\n                 # This includes IncompleteRead.\n                 raise ProtocolError('Connection broken: %r' % e, e)\n \n",
+      "changed_files": [
+        "requests/models.py",
+        "requests/packages/urllib3/response.py"
+      ],
+      "error": "",
+      "broken_tests": [],
+      "fixes_issue": true,
+      "votes": 1,
+      "feedback": "",
+      "revises": null,
+      "replies": [
+        "The bug occurs because `urllib3.response.HTTPResponse.read` does not catch raw `socket.error` exceptions raised while reading from the underlying socket, so they escape instead of being converted to a `ProtocolError`. Additionally, `requests.models.Response.iter_content` does not translate a resulting `ProtocolError` into a Requests-level exception.\n\n### requests/packages/urllib3/response.py\n<<<<<<< SEARCH\nfrom socket import timeout as SocketTimeout\n=======\nfrom socket import timeout as SocketTimeout, error as SocketError\n>>>>>>> REPLACE\n\n### requests/packages/urllib3/response.py\n<<<<<<< SEARCH\n            except HTTPException as e:\n                # This includes IncompleteRead.\n                raise ProtocolError('Connection broken: %r' % e, e)\n=======\n            except (HTTPException, SocketError) as e:\n                # This includes IncompleteRead.\n                raise ProtocolError('Connection broken: %r' % e, e)\n>>>>>>> REPLACE\n\n### requests/models.py\n<<<<<<< SEARCH\nfrom .packages.urllib3.exceptions import DecodeError\n=======\nfrom .packages.urllib3.exceptions import DecodeError, ProtocolError\n>>>>>>> REPLACE\n\n### requests/models.py\n<<<<<<< SEARCH\n                except IncompleteRead as e:\n                    raise ChunkedEncodingError(e)\n                except DecodeError as e:\n                    raise ContentDecodingError(e)\n=======\n                except IncompleteRead as e:\n                    raise ChunkedEncodingError(e)\n                except ProtocolError as e:\n                    raise ChunkedEncodingError(e)\n                except DecodeError as e:\n                    raise ContentDecodingError(e)\n>>>>>>> REPLACE"
+      ]
+    },
+    {
+      "index": 3,
+      "style": "minimal",
+      "files_shown": [
+        "requests/packages/urllib3/response.py"
+      ],
+      "model": "openrouter:particle-ai/particle-1:free",
+      "diff": "diff --git a/requests/packages/urllib3/response.py b/requests/packages/urllib3/response.py\n--- a/requests/packages/urllib3/response.py\n+++ b/requests/packages/urllib3/response.py\n@@ -1,6 +1,6 @@\n import zlib\n import io\n-from socket import timeout as SocketTimeout\n+from socket import timeout as SocketTimeout, error as SocketError\n \n from ._collections import HTTPHeaderDict\n from .exceptions import ProtocolError, DecodeError, ReadTimeoutError\n@@ -210,6 +210,9 @@\n                 # This includes IncompleteRead.\n                 raise ProtocolError('Connection broken: %r' % e, e)\n \n+            except SocketError as e:\n+                raise ProtocolError('Connection broken: %r' % e, e)\n+\n             self._fp_bytes_read += len(data)\n \n             try:\n",
+      "changed_files": [
+        "requests/packages/urllib3/response.py"
+      ],
+      "error": "",
+      "broken_tests": [],
+      "fixes_issue": false,
+      "votes": 1,
+      "feedback": "This test, written from the issue, still fails:\n\nFAILURES ===================================\n______________ test_socket_error_is_wrapped_in_requests_exception ______________\ntest_patchforge_issue.py:13: in read\n    raise socket.error(104, 'Connection reset by peer')\nE   ConnectionResetError: [Errno 104] Connection reset by peer\n\nDuring handling of the above exception, another exception occurred:\ntest_patchforge_issue.py:30: in test_socket_error_is_wrapped_in_requests_exception\n    response.content\nrequests/models.py:704: in content\n    self._content = bytes().join(self.iter_content(CONTENT_CHUNK_SIZE)) or bytes()\nrequests/models.py:637: in generate\n    for chunk in self.raw.stream(chunk_size, decode_content=True):\nrequests/packages/urllib3/response.py:256: in stream\n    data = self.read(amt=amt, decode_content=decode_content)\nrequests/packages/urllib3/response.py:214: in read\n    raise ProtocolError('Connection broken: %r' % e, e)\nE   requests.packages.urllib3.exceptions.ProtocolError: (\"Connection broken: ConnectionResetError(104, 'Connection reset by peer')\", ConnectionResetError(104, 'Connection reset by peer'))\n=============================== warnings summary ===============================\nrequests/packages/urllib3/_collections.py:1\nrequests/packages/urllib3/_collections.py:1\n  /testbed/requests/packages/urllib3/_collections.py:1: DeprecationWarning: Using or importing the ABCs from 'collections' instead of from 'collections.abc' is deprecated since Python 3.3, and in 3.10 it will stop working\n    from collections import Mapping, MutableMapping\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html",
+      "revises": null,
+      "replies": [
+        "The `read()` method only catches `SocketTimeout`, `BaseSSLError`, and `HTTPException`, so a raw `socket.error` (like `ECONNRESET`) raised while reading the body propagates uncaught. Wrapping it in `ProtocolError` lets requests convert it into a requests exception.\n\n### requests/packages/urllib3/response.py\n<<<<<<< SEARCH\nfrom socket import timeout as SocketTimeout\n=======\nfrom socket import timeout as SocketTimeout, error as SocketError\n>>>>>>> REPLACE\n\n### requests/packages/urllib3/response.py\n<<<<<<< SEARCH\n            except HTTPException as e:\n                # This includes IncompleteRead.\n                raise ProtocolError('Connection broken: %r' % e, e)\n\n            self._fp_bytes_read += len(data)\n=======\n            except HTTPException as e:\n                # This includes IncompleteRead.\n                raise ProtocolError('Connection broken: %r' % e, e)\n\n            except SocketError as e:\n                raise ProtocolError('Connection broken: %r' % e, e)\n\n            self._fp_bytes_read += len(data)\n>>>>>>> REPLACE"
+      ]
+    },
+    {
+      "index": 4,
+      "style": "standard",
+      "files_shown": [
+        "requests/utils.py"
+      ],
+      "model": "openrouter:particle-ai/particle-1:free",
+      "diff": "",
+      "changed_files": [],
+      "error": "The SEARCH text does not match any lines in requests/models.py:\n```\nimport collections\nimport datetime\n```\nDid you mean these actual lines?\n```\nimport collections\nimport io\n```\nThe SEARCH text does not match any lines in requests/models.py:\n```\n                except ReadTimeoutError as e:\n                    raise ConnectionError(e)\n```",
+      "broken_tests": null,
+      "fixes_issue": null,
+      "votes": 0,
+      "feedback": "",
+      "revises": null,
+      "replies": [
+        "The bug is that when reading a streaming response body, a `socket.error` (e.g. connection reset by peer) raised by the underlying raw stream is not caught and wrapped into a Requests exception, so it escapes to the caller as a raw socket exception.\n\n### requests/models.py\n<<<<<<< SEARCH\nimport datetime\nimport encodings\nimport json\n=======\nimport datetime\nimport encodings\nimport json\nimport socket\n>>>>>>> REPLACE\n\n### requests/models.py\n<<<<<<< SEARCH\nfrom . import utils\n=======\nfrom . import utils\nfrom .exceptions import ConnectionError\n>>>>>>> REPLACE\n\n### requests/models.py\n<<<<<<< SEARCH\n            if hasattr(self.raw, 'stream'):\n                for chunk in self.raw.stream(chunk_size, decode_content=True):\n                    yield chunk\n=======\n            if hasattr(self.raw, 'stream'):\n                try:\n                    for chunk in self.raw.stream(chunk_size, decode_content=True):\n                        yield chunk\n                except socket.error as e:\n                    raise ConnectionError(e)\n>>>>>>> REPLACE",
+        "The raw `socket.error` is raised while `Response.iter_content` streams data from `self.raw`, and that path only wraps urllib3-specific exceptions, so socket resets escape as raw socket errors. Adding a `socket.error` handler there wraps it in `ConnectionError`.\n\n### requests/models.py\n<<<<<<< SEARCH\nimport collections\nimport datetime\n=======\nimport collections\nimport datetime\nimport socket\n>>>>>>> REPLACE\n\n### requests/models.py\n<<<<<<< SEARCH\n                except ReadTimeoutError as e:\n                    raise ConnectionError(e)\n=======\n                except ReadTimeoutError as e:\n                    raise ConnectionError(e)\n                except socket.error as e:\n                    raise ConnectionError(e)\n>>>>>>> REPLACE"
+      ]
+    }
+  ],
+  "chosen": 1,
+  "confidence": "high",
+  "reason": "breaks no existing test; passes the test written from the issue",
+  "patch": "diff --git a/requests/models.py b/requests/models.py\n--- a/requests/models.py\n+++ b/requests/models.py\n@@ -9,6 +9,7 @@\n \n import collections\n import datetime\n+import socket\n \n from io import BytesIO, UnsupportedOperation\n from .hooks import default_hooks\n@@ -22,7 +23,7 @@\n from .packages.urllib3.exceptions import DecodeError\n from .exceptions import (\n     HTTPError, RequestException, MissingSchema, InvalidURL,\n-    ChunkedEncodingError, ContentDecodingError)\n+    ChunkedEncodingError, ContentDecodingError, ConnectionError)\n from .utils import (\n     guess_filename, get_auth_from_url, requote_uri,\n     stream_decode_response_unicode, to_key_val_list, parse_header_links,\n@@ -640,6 +641,8 @@\n                     raise ChunkedEncodingError(e)\n                 except DecodeError as e:\n                     raise ContentDecodingError(e)\n+                except socket.error as e:\n+                    raise ConnectionError(e)\n             except AttributeError:\n                 # Standard file-like object.\n                 while True:\n",
+  "notes": [],
+  "model_calls": 8,
+  "input_tokens": 51411,
+  "output_tokens": 30323,
+  "seconds": 1000.7,
+  "complete": true,
+  "official": null
+}
