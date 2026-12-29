@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import builtins
 import logging
+import re
 import symtable
 import sys
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from .choose import Candidate
 logger = logging.getLogger(__name__)
 
 _MODULES = sys.stdlib_module_names | {"pytest"}
+_NO_INTERNET = re.compile("name resolution|Name or service not known|No address associated with hostname|Network is unreachable")
 
 
 @dataclass(frozen=True)
@@ -67,6 +69,9 @@ class Evidence:
             return f"This could not be run properly:\n\n{run.failures()}"
         if not run.failed:
             return "No test in it fails on the current code, so it does not show the bug."
+        if any(_NO_INTERNET.search(error) for error in run.error_lines):
+            return ("It needs the internet, but tests run without it. Create the data in the test itself, "
+                    f"or start a small server on localhost:\n\n{run.failures()}")
         if run.error_lines and run.error_lines <= self.known_errors:
             return ("This fails because of the computer it runs on, not because of the bug. "
                     f"Existing tests fail in the same way:\n\n{run.failures()}")

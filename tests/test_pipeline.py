@@ -494,6 +494,7 @@ def test_only_the_reason_of_a_failure_is_shown():
     ("    open('/no/such/file')", "because of the computer"),  # Just like an existing test.
     ("    open('/no/such/file')\n\n\ndef test_b():\n    assert discount(200, 10) == 180", ""),
     ("    assert Cart(200).total(10) == 180", "neither imports nor defines: Cart"),
+    ("    raise OSError(-3, 'Temporary failure in name resolution')", "needs the internet"),
 ])
 def test_a_test_for_the_issue_must_fail_because_of_the_bug(repo, body, problem):
     (repo / "test_cart.py").write_text(TEST + "\n\ndef test_file():\n    open('/no/such/file')\n")

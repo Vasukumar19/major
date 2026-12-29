@@ -303,7 +303,7 @@ Write a pytest file, {test_path}, that shows the bug:
 - Trigger the bug the way the issue does. Do not build internal objects by hand if a public function or command does the same.
 - Check the behaviour the issue asks for. Do not check internal details of one particular fix. In printed output, check only the part the issue is about.
 - If the issue asks for something new, import it inside the test function, so that the file can be loaded before it exists.
-- Do not use the network, sleep, or files outside a temporary folder. Use a small stand-in object where a real one would need them.
+- Do not use the internet, sleep, or files outside a temporary folder. Create data in the test itself. Where something real would need the internet, use a small stand-in object or a small server on localhost.
 - It must run with the Python and pytest version of this repository, which may be old.
 - Keep it to one to three short test functions.
 

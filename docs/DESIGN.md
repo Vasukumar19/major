@@ -158,6 +158,7 @@ The first runs with free models exposed problems that scripted tests could not:
 | In pylint-6506 two of the six patches removed the crash but left out the usage text the issue asks for | The prompt says to cover everything the issue asks for |
 | The test written from the issue was wrong in 3 of the first 5 tasks: twice it crashed on its own mistake, once it demanded an unrelated detail. All patches seemed to fail | Its tests count one by one, and a model reviews the test when every patch fails it |
 | In 2 of 12 tasks this test only failed because it lacked an import | A standard module is imported without asking the model. A test with other unknown names goes back to it |
+| In seaborn-2848 this test wanted to download data. Tests run without internet, so it failed for right patches too | Such a test goes back to the model |
 | In pylint a helper named `lint_module_test.py` was taken for a test file. The model saw it as an example, and its own test was stored next to it | Only files with a test function count as test files |
 | The error a model should learn from was cut off behind printed output and warnings | Only errors are shown |
 | In astropy-6938 no test ran at all. The project uses a pytest from 2017, which does not know one of our options | The option is left out for old versions |
