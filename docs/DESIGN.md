@@ -160,6 +160,7 @@ The first runs with free models exposed problems that scripted tests could not:
 | In 2 of 12 tasks this test only failed because it lacked an import | A standard module is imported without asking the model. A test with other unknown names goes back to it |
 | In pylint a helper named `lint_module_test.py` was taken for a test file. The model saw it as an example, and its own test was stored next to it | Only files with a test function count as test files |
 | The error a model should learn from was cut off behind printed output and warnings | Only errors are shown |
+| Asked to compare patches, two strong Gemini models preferred one with cleaner code, although it left out the usage text the issue asks for | They first say what the issue asks for, and check each patch against that. Design only decides between patches that behave the same |
 
 Two tasks were lost on a detail the issue never mentions. In pytest-5692 the official
 test wants fractions of a second in a time; one of the five patches has them, but the

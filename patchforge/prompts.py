@@ -264,8 +264,10 @@ Several patches were written for it. {evidence}
 
 {patches}
 
-Which patch is the best complete fix? Judge by what the issue asks for: the cause of the bug, the behaviour, output or message it wants, and cases that a user would run into next. A patch that only hides the problem is worse than one that solves it.
-Compare the patches in at most five sentences. Then write the number of the best one on the last line, in this form:
+Which patch is the best complete fix?
+First say in one sentence what the issue asks for: the behaviour, output or message it expects.
+Then check each patch against that, in one sentence each. What users see and get counts most: a patch that leaves out something the issue asks for loses to one that does it, even if its code is cleaner. Code design only decides between patches that behave the same. A patch that only hides the problem is worse than one that solves it.
+Write the number of the best patch on the last line, in this form:
 BEST: 1"""
 
 
