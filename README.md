@@ -48,7 +48,7 @@ python scripts/run.py --model openrouter:MODEL:free --repo ../my_project --issue
 
 | Step | What happens |
 |---|---|
-| **Find** | Keyword search ranks the files; the model picks the functions to change |
+| **Find** | Words, names and file paths in the issue point to the likely files; the model picks the functions to change |
 | **Prepare** | Existing tests run on the original code, and the model writes a test that shows the bug |
 | **Write** | Five patches at the same time, from different models, with different goals and files in view |
 | **Check** | Each patch runs against the tests in its own container without network |

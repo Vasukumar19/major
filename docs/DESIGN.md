@@ -16,25 +16,7 @@ The saved V1 results show where tasks were lost:
 | V1 finder: right file in its top 3 (9 tasks with saved issue text) | 5 of 9 |
 | Plain keyword search (BM25): right file in its top 3 (same 9 tasks) | **9 of 9** |
 
-Those nine tasks were also used to choose BM25, so it was then tried on eight
-others it had never seen, from projects with 62 to 851 source files:
-
-| Right file in the | 9 tasks used for the choice | 8 unseen tasks |
-|---|---|---|
-| top 1 | 5 | 4 |
-| top 3 | 9 | 6 |
-| top 5 | 9 | 7 |
-
-The one clear miss is sympy-12419, where the right file came 45th. Weighting
-function names or exact identifiers did not help overall. Instead the model also
-sees the names of all other files and may pick one of them.
-
-`python scripts/eval_finder.py --saved` repeats this on all 17 tasks. To check it on
-all 300 Lite tasks:
-
-```bash
-python scripts/eval_finder.py --dataset SWE-bench/SWE-bench_Lite --out results/finder.json
-```
+So the file search was replaced first. The next section describes it.
 
 Other problems the new design removes:
 
@@ -44,11 +26,70 @@ Other problems the new design removes:
   OpenAI-compatible endpoint, which ignores it. The engine now uses `/api/chat`.
 - **One guess per task.** One location, one patch, temperature 0.
 
+## The file search
+
+This step uses no model. Every source file gets points from four clues:
+
+| Clue | Which files get points | Weight |
+|---|---|---|
+| Words of the file | Files that use the same words as the issue (BM25 keyword search) | 0.75 |
+| Best functions | The same, but for single functions. The three best functions of a file count, so a long file with one fitting function is not overlooked | 0.5 |
+| Last file named | The last file the issue mentions. In a traceback, that is where the error came up | 0.35 |
+| Defined names | Files that define a function or class the issue names. A name that few files define counts more | 0.25 |
+
+For each clue the best file gets 1 point and the others a share of it. The points
+are multiplied by the weight and added up. The model then sees an outline of the
+top 8 files. The top 3 are also shown when patches are written, even if the model
+did not pick them.
+
+The search was measured on SWE-bench Lite. The right file is the one the real fix
+changed. The 20 cohort tasks (`data/cohort_20.txt`) were left out, because the whole
+engine will be judged on them. (Nine of them had been used earlier to choose keyword
+search, as the first table on this page shows.) The other 280 tasks were split into
+two halves. The weights were chosen on the first one (143 tasks) and confirmed on the
+second one (137 tasks). "Before" is plain keyword search, now the first clue.
+
+| Right file in the | Choosing half, before | Choosing half, now | Confirming half, before | Confirming half, now |
+|---|---|---|---|---|
+| top 1 | 37.8% | 55.9% | 48.2% | **52.6%** |
+| top 3 | 59.4% | 70.6% | 65.0% | **77.4%** |
+| top 5 | 67.8% | 78.3% | 72.3% | **81.8%** |
+| top 8 | 76.2% | 81.8% | 77.4% | **84.7%** |
+
+Only the confirming half shows what to expect on new tasks. There the right file
+came into the top 3 for 19 tasks and dropped out for 2. For the top 1 the gain is much
+smaller than on the choosing half. Defined names help most: without them the right
+file is in the top 3 for 99 of the 137 tasks instead of 106, and without one of the
+other clues for 103 or 104. All 280 tasks come from 10 projects, two thirds of them
+from Django and SymPy. Other projects may give other numbers.
+
+**17 tasks were too few.** Keyword search was first judged on the 17 tasks saved in
+this repository: those nine cohort tasks and eight others. It had the right file in
+the top 3 for 15 of them (88%). Over all 300 tasks, this one time with the cohort, it
+was only 63%. The new search also gets 15 of the 17, and an early test of the defined
+names clue had shown no clear gain on them. A check this small shows neither how good
+a search is nor which change helps.
+
+To repeat the measurement (no model, no Docker; 10 to 20 minutes, and the first time
+a download of 10 repositories, 1.7 GB):
+
+```bash
+python scripts/eval_finder.py --dataset SWE-bench/SWE-bench_Lite --out results/finder.json
+```
+
+The "before" numbers come from the same script with `patchforge/finder.py` from
+commit a800901. `--saved` runs only the 17 saved tasks, to test that the script works.
+
+For comparison: the [SweRank paper](https://github.com/SalesforceAIResearch/SweRank/blob/main/SWERank_public.pdf)
+(Table 1) reports 38.7 / 51.8 / 61.7% in the top 1 / 3 / 5 for BM25 on SWE-bench Lite.
+Its test is not the same as ours: it uses the 274 tasks whose fix changes an existing
+function, and it ranks functions and takes the files from that list.
+
 ## How it works
 
 | Step | What happens | Code |
 |---|---|---|
-| Find | BM25 ranks files; the model picks functions from an outline of the top 8 files and the names of the others | `finder.py`, `prompts.py` |
+| Find | Four clues rank the files (see above); the model picks functions from an outline of the top 8 files and the names of the others | `finder.py`, `prompts.py` |
 | Prepare | Related tests run twice on the original code; only tests that pass both times count. The model writes a test from the issue and the code. It is kept only if it fails on the original code; otherwise the model is told why and tries once more | `checks.py`, `runner.py` |
 | Write | 5 candidates with different goals and files, as SEARCH/REPLACE edits, written at the same time by different models. A failed edit is explained and retried once; a model that names a file it was not shown gets that file | `prompts.py`, `edits.py` |
 | Check | Each candidate runs in a fresh container with no network. Tests that seem broken run again alone, because some fail at random | `checks.py` |
@@ -131,8 +172,9 @@ for this project and for everyone else's.
 ## What we learned from other projects
 
 Checked in December 2026. For Agentless, PatchPilot, Aider, mini-SWE-agent,
-AutoCodeRover, CoSIL and Trae the relevant code was read; for LocAgent, SweRank
-and Moatless only the documentation and structure. No code was copied from any of them.
+AutoCodeRover, CoSIL, Trae and Graphify the relevant code was read; for LocAgent,
+SweRank and Moatless only the documentation and structure. No code was copied from
+any of them.
 
 | Project | What it does well | What PatchForge takes | Licence |
 |---|---|---|---|
@@ -143,9 +185,23 @@ and Moatless only the documentation and structure. No code was copied from any o
 | [AutoCodeRover](https://github.com/AutoCodeRoverSG/auto-code-rover) | A reviewer judges the patch and the test, as either may be wrong | A failing issue test never rejects every patch | Source-available: ideas only |
 | [LocAgent](https://github.com/gersteinlab/LocAgent) | Code graph plus a BM25 index | BM25 as the first step | Apache-2.0 |
 | [SweRank](https://github.com/SalesforceAIResearch/SweRank) | Retrieve many, then rerank | Search first, then the model picks | Non-commercial: ideas only |
-| [CoSIL](https://github.com/ZhonghaoJiang/CoSIL) | Follows the call graph step by step | Not used yet | No licence file: ideas only |
+| [Graphify](https://github.com/Graphify-Labs/graphify) | Turns code into a graph of files, classes and functions without a model; finds code by the names in a question, then follows the links | Points for files that define a name from the issue | Apache-2.0 |
+| [CoSIL](https://github.com/ZhonghaoJiang/CoSIL) | Follows the call graph step by step | Not used: a simple step along the graph did not reliably help (see below) | No licence file: ideas only |
 | [Trae Agent](https://github.com/bytedance/trae-agent) | A separate agent selects among patches | Not used yet | MIT |
 | [Moatless](https://github.com/aorwall/moatless-tools) | Tree search over many attempts | Not used: needs many more model calls | MIT |
+
+Three ideas from Graphify (commit 1ecd1cd, mainly `graphify/serve.py`) were tested in
+the [file search](#the-file-search), on the same two halves of tasks. Points for
+defined names were kept. Two others brought no reliable gain on the 137 confirming
+tasks and were not kept:
+
+- **Joined words:** "selection report" in the issue also finds `SelectionReport`. The
+  right file was in the top 3 for 3 fewer tasks and in the top 8 for 1 more.
+- **One step along the graph:** the best files also give points to files whose code
+  they use. The right file was in the top 3 for 2 fewer tasks and in the top 8 for 3 more.
+
+The code of these two tests is not in this repository. Graphify's own benchmarks cover
+conversation memory and questions about one codebase, not finding bugs.
 
 [Co-PatcheR](https://arxiv.org/abs/2505.18955) is the closest published work to
 this project's model size: it reports 46% on SWE-bench Verified with three
@@ -154,10 +210,11 @@ untrained 14B model with 5 patches should be expected to score well below that.
 
 ## Next steps, in order
 
-1. Run the finder on all 300 Lite tasks.
-2. Run the frozen 20 tasks with one fixed list of models; publish the result whatever it is.
-3. Only then try one change at a time: more candidates, more second attempts, or a
-   call-graph step (CoSIL).
+1. Run the frozen 20 tasks with one fixed list of models; publish the result whatever it is.
+2. Only then try one change at a time: more candidates or more second attempts.
+
+A step along the code graph (CoSIL, Graphify) is no longer on this list. A simple
+version was tested in the file search and brought no reliable gain.
 
 ## Known limits
 
