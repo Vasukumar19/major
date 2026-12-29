@@ -7,9 +7,13 @@ It works with free hosted models, so you do not need a GPU or a local model.
 
 ## Status
 
-The engine is new. It has fixed one of the two real SWE-bench tasks it was tried
-on, using free models (see [Results](#results)), but it has **not** been run on
-the full 20-task cohort yet. There is no solve rate to quote until that is done.
+The engine is new. In a [rehearsal](docs/DESIGN.md#rehearsal-on-other-bugs) on 24
+bugs from SWE-bench, it solved 11 with the two smallest free Gemini models. It was
+still being changed at that time, so this is no solve rate to quote.
+
+The real test is a fixed list of 20 other tasks. It has **not** been run yet. Its
+[rules](docs/runs/cohort/README.md) were written down in advance, and the result will
+be published here, whatever it is.
 
 ## Try it
 
@@ -68,7 +72,7 @@ official tests and official results never reach it. More in [docs/DESIGN.md](doc
 
 Both patches were graded afterwards with the official tests, in the official
 Docker images. Neither broke another test. The full reports are in
-[docs/runs/](docs/runs/).
+[docs/runs/](docs/runs/). An early version of the engine wrote them.
 
 - **requests-2148:** the official test for this bug fails before the patch and passes after it. The benchmark lists nine more target tests for this task, but they need the internet and could not be run. An earlier version with a weaker model (Flint 1.1) did not fix this task.
 - **pytest-5692:** the chosen patch writes the time exactly like the example in the issue (`2019-04-22T10:32:27`), but the official test also wants fractions of a second. Another of the five patches has them and passes every official test. The issue does not say which is right, so the engine could not know.
@@ -84,9 +88,9 @@ last version solved 1 of 20, and the answer to that one was written into its cod
 
 | Folder | Contents |
 |---|---|
-| `patchforge/` | The engine, about 2,200 lines (the old engines have 23,700) |
+| `patchforge/` | The engine, about 2,300 lines (the old engines have 23,700) |
 | `scripts/` | `run.py` fixes bugs, `eval_finder.py` measures the file search, `offline_scoring/` makes official scoring fair on a computer without internet |
-| `data/` | The 20 task names and 17 saved issue texts |
+| `data/` | The names of the 20 tasks and of the 24 rehearsal bugs, and 17 saved issue texts |
 | `tests/` | Tests of the engine; no model or Docker needed |
 | `docs/` | Design, project history and reports of real runs |
 | `legacy/` | V1 and V2 with their own tests, documents and saved results |

@@ -170,6 +170,24 @@ OpenAI [reports](https://openai.com/index/why-we-no-longer-evaluate-swe-bench-ve
 the same about a cleaned version of this benchmark: of the hard tasks they checked, at
 least 59% had tests that reject correct patches.
 
+One question was tested separately: should those who write patches see the failing test
+that a model wrote from the issue? The same small Gemini model wrote five patches with
+this test in view and five without it, everything else being equal. The official tests
+then judged every patch:
+
+| Bug | Right patches with the test | Without |
+|---|---|---|
+| pytest-7168 | 5 of 5 | 0 of 5 |
+| sphinx-8506 | 1 of 5 | 0 of 5 |
+| scikit-learn-12471 | 5 of 5 | 5 of 5 |
+| astropy-6938 | 5 of 5 | 5 of 5 |
+| pylint-7080 | 0 of 5 | 0 of 5 |
+
+It never did harm, not even in astropy-6938, where the test itself was wrong. But one bug
+makes nearly the whole difference, so this is a hint and no proof. Two of the five writers
+therefore still work without the test. The five bugs are those that were finished when the
+daily limit of the free service was reached.
+
 ## What real runs taught
 
 The first runs with free models and the rehearsal exposed problems that scripted tests could not:
