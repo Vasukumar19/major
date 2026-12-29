@@ -248,10 +248,9 @@ First explain in one or two sentences what is still wrong. Then write the comple
 def judge_prompt(issue: str, rivals: list[Candidate], budget: int) -> str:
     """Ask for the best of several patches. ``budget`` caps the characters used by all of them."""
     share = budget // len(rivals)
-    results = [_test_results(c, share // 4) for c in rivals]
-    equal = len(set(results)) == 1
-    patches = "\n\n".join(f"Patch {n}:\n```diff\n{clip(c.diff, share // 2)}\n```" + ("" if equal else f"\n{result}")
-                          for n, (c, result) in enumerate(zip(rivals, results), 1))
+    equal = len({(c.fixes_issue, tuple(c.issue_failures), tuple(c.broken_tests or ())) for c in rivals}) == 1
+    patches = "\n\n".join(f"Patch {n}:\n```diff\n{clip(c.diff, share // 2)}\n```" + ("" if equal else f"\n{_test_results(c, share // 4)}")
+                          for n, c in enumerate(rivals, 1))
     evidence = ("They do equally well on the tests that could be run." if equal else
                 "The test results are clues, not proof. An old test may demand the very behaviour the issue wants changed. "
                 "The test written from the issue may demand something the issue does not ask for.")

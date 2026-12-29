@@ -480,7 +480,8 @@ def test_the_judge_sees_test_results_only_if_they_differ():
     prompt = judge_prompt(ISSUE, [clean, other], 20000)
     assert "fails the test written from the issue. It breaks no old test." in prompt and len(prompt) < 20000 + 2500
     assert "passes the test written from the issue. It breaks 1 old tests.\nE   old behaviour" in prompt
-    assert "Test results" not in judge_prompt(ISSUE, [clean, clean], 20000)
+    same = candidate(2, "c", broken_tests=[], fixes_issue=False, feedback="E   also wrong")
+    assert "Test results" not in judge_prompt(ISSUE, [clean, same], 20000)
 
 
 def test_only_the_summary_counts_as_results():
