@@ -29,6 +29,7 @@ sys.path.insert(0, str(ROOT))
 
 from dotenv import load_dotenv  # noqa: E402
 
+from patchforge.answers import SavedAnswers  # noqa: E402
 from patchforge.checks import DockerTestRunner, LocalTestRunner  # noqa: E402
 from patchforge.models import build_models, default_limits  # noqa: E402
 from patchforge.runner import Config, RepairTask, Report, Runner  # noqa: E402
@@ -58,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--num-ctx", type=int, help="context size in tokens (default: 8192 for ollama, else 65536)")
     parser.add_argument("--max-tokens", type=int, help="longest answer in tokens (default: 2048 for ollama, else 16384)")
     parser.add_argument("--resume", action="store_true",
-                        help="keep finished reports in --out made with the same model and settings")
+                        help="keep finished reports and model answers in --out made with the same models and settings")
     parser.add_argument("--dataset", default=LITE, help="Hugging Face name or local .jsonl file")
     parser.add_argument("--out", type=Path, default=ROOT / "results")
     args = parser.parse_args(argv)
@@ -78,6 +79,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"--num-ctx must be at least twice --max-tokens ({config.max_tokens})")
     models = build_models(args.model, config.num_ctx)
     model_name = " + ".join(args.model)
+    if args.resume:
+        models = SavedAnswers(models, model_name, args.out / "answers")
 
     if args.repo:
         tests = LocalTestRunner(args.repo, allow_host_execution=True) if args.run_tests_here and not args.no_tests else None

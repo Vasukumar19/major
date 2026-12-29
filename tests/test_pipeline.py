@@ -19,6 +19,7 @@ from patchforge.checks import (
     _tar,
     parse_run,
 )
+from patchforge.answers import SavedAnswers
 from patchforge.choose import Candidate, choose
 from patchforge.finder import CodeUnit
 from patchforge.models import (
@@ -271,6 +272,28 @@ def test_prompts_fit_the_context_window(tmp_path):
             RepairTask("big", "discount price " * 5000), RepoSnapshot.from_dir(folder))
         assert report.model_calls == (9 if errors == 0 else 13)
         assert max(map(len, model.prompts)) <= config.prompt_chars
+
+
+def test_a_stopped_run_goes_on_without_asking_the_same_again(repo, tmp_path):
+    class Limited(ScriptedModel):
+        left = 3
+
+        def ask(self, *args):
+            if not self.left:
+                raise ModelError("daily limit")
+            self.left -= 1
+            return super().ask(*args)
+
+    model = Limited(patches=[patch(OLD, "    return price - percent"), GOOD_PATCH])
+    first = run(repo, SavedAnswers(model, "team", tmp_path / "answers"))
+    assert not first.complete and len(model.prompts) == 3
+    model.left = 99
+    second = run(repo, SavedAnswers(model, "team", tmp_path / "answers"))
+    assert second.complete and GOOD in second.patch and second.candidates[0]["diff"] == first.candidates[0]["diff"]
+    assert second.model_calls == len(model.prompts) == len(set(model.prompts))  # Nothing was asked twice.
+    run(repo, SavedAnswers(model, "another team", tmp_path / "answers"))
+    assert len(model.prompts) == 2 * second.model_calls
+    assert all(f.suffix == ".json" for f in (tmp_path / "answers").iterdir())
 
 
 def candidate(index, normalized="a", diff="+x", **values):
