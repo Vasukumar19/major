@@ -84,7 +84,7 @@ last version solved 1 of 20, and the answer to that one was written into its cod
 | Folder | Contents |
 |---|---|
 | `patchforge/` | The engine, about 1,800 lines (the old engines have 23,700) |
-| `scripts/` | `run.py` fixes bugs, `eval_finder.py` measures the file search |
+| `scripts/` | `run.py` fixes bugs, `eval_finder.py` measures the file search, `offline_scoring/` makes official scoring fair on a computer without internet |
 | `data/` | The 20 task names and 17 saved issue texts |
 | `tests/` | Tests of the engine; no model or Docker needed |
 | `docs/` | Design, project history and reports of real runs |
