@@ -4,6 +4,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
@@ -18,6 +19,7 @@ from patchforge.checks import (
     parse_run,
 )
 from patchforge.choose import Candidate, choose
+from patchforge.finder import CodeUnit
 from patchforge.models import (
     Answer,
     HostedModel,
@@ -91,6 +93,25 @@ def test_failed_edit_is_explained_and_repaired(repo):
     report = run(repo, model, candidates=1)
     assert report.patch and len(report.candidates[0]["replies"]) == 2
     assert "Did you mean these actual lines?" in model.prompts[-1] and OLD in model.prompts[-1]
+
+
+def test_every_candidate_sees_a_likely_file():
+    runner = Runner(ScriptedModel(), "scripted")
+    pick = CodeUnit("b.py", "f", 1, 2, "def f():")
+    shown = [files for _, files in runner._plan([pick], ["a.py", "b.py", "c.py", "d.py"])]
+    assert shown == [["b.py"], ["a.py"], ["b.py"], ["b.py"], ["c.py", "b.py"]]
+
+
+def test_a_cut_off_answer_is_asked_for_again_without_explanation(repo):
+    class Rambling(ScriptedModel):
+        def ask(self, *args, **kwargs):
+            answer = super().ask(*args, **kwargs)
+            return replace(answer, cut_off=answer.text.startswith("Let me think"))
+
+    model = Rambling(patches=["Let me think. " * 500, GOOD_PATCH])
+    report = run(repo, model, tests=False, candidates=1)
+    assert report.patch and "Send only the edits" in model.prompts[-1]
+    assert "cut off" in report.notes[-1]
 
 
 def test_issue_test_that_passes_already_or_cannot_run_is_not_used(repo):

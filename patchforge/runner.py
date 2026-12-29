@@ -203,12 +203,12 @@ class Runner:
     def _plan(self, picks: list[CodeUnit], ranked: list[str]) -> list[tuple[str, list[str]]]:
         """Decide what each candidate looks at.
 
-        Half trust the model's picks; the rest take the best keyword matches one
-        file at a time, so one wrong pick cannot sink every candidate.
+        Some see the files the model picked. The others also see the best keyword
+        matches, so one wrong pick cannot sink every candidate.
         """
         picked = list(dict.fromkeys(u.path for u in picks))[: self.config.files_used]
-        singles = [[p] for p in ranked[: self.config.files_used]]
-        views = [picked, singles[0], picked, *singles[1:]]
+        others = [list(dict.fromkeys([path, picked[0]])) for path in ranked[1 : self.config.files_used]]
+        views = [picked, ranked[:1], picked, *others]
         styles = list(prompts.STYLES)
         return [(styles[i % len(styles)], views[i % len(views)]) for i in range(self.config.candidates)]
 
@@ -248,6 +248,8 @@ class Runner:
                     candidate.diff = unified_diff(files, result.changed)
                     candidate.normalized = normalized(result.changed)
                     return candidate
+            if answer.cut_off:
+                errors = [prompts.TOO_LONG]
             candidate.error = "\n".join(errors)
             shorter = prompt_with(max(2000, room - prompts.FIX_EDIT_CHARS))
             prompt = prompts.fix_edit_prompt(shorter, reply, errors)

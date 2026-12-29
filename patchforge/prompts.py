@@ -5,7 +5,9 @@ import re
 
 from .finder import CodeUnit, Finder
 
-SYSTEM = "You are an experienced Python engineer fixing a bug in an existing library."
+SYSTEM = """You are an experienced Python engineer fixing a bug in an existing library.
+You have no tools: you cannot run commands or open files. Everything you need is in the message.
+Decide quickly and answer in the format asked for."""
 
 # Different goals give more varied patches than sampling one prompt repeatedly.
 STYLES = {
@@ -29,6 +31,8 @@ Rules:
 - Change library code only. Do not edit or add tests.
 - If you use a new name, import it in a separate edit."""
 
+
+TOO_LONG = "The answer was cut off because it was too long. Send only the edits, without any explanation."
 
 _GAP = "# [... lines not shown ...]"
 
