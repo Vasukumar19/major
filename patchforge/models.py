@@ -49,6 +49,10 @@ class ModelSlow(ModelBusy):
     """No usable answer arrived within the time or length limit."""
 
 
+class DailyLimit(ModelBusy):
+    """Refused for a daily limit. It can be another model's: Google passes on what a busy model cannot take."""
+
+
 @dataclass(frozen=True)
 class Answer:
     text: str
@@ -143,25 +147,26 @@ class OllamaModel:
 class ModelTeam:
     """One or more models that cover for each other. Several threads may use one team.
 
-    A model that fails is left alone for a while: longer after each failure in a
-    row, and longer when the failed call took long. Refused calls can count against
-    a daily limit, so asking a busy model again and again would only waste it.
+    Free services count refused calls against their daily limits too. So a model gets
+    one question at a time, and after a failure it is left alone, longer every time.
     """
 
-    _FIRST_REST_S = 20.0  # Doubles with every failure in a row.
-    _LONGEST_REST_S = 600.0
-    _REST_PER_WASTED_S = 3.0
+    _FIRST_REST_S = 30.0  # Doubles with every failure in a row.
+    _LONGEST_REST_S = 3600.0  # Also the rest after a daily limit.
+    _REST_PER_WASTED_S = 3.0  # At least, for every second of the failed call.
     _GIVE_UP_S = 1800.0  # Without any answer to a question.
-    _POLL_S = 10.0
+    _POLL_S = 2.0
 
     def __init__(self, models: list[Model], sleep: Callable[[float], None] = time.sleep,
                  clock: Callable[[], float] = time.monotonic):
         self.models = list(models)
         self.sleep = sleep
         self.clock = clock
-        self._failures: Counter[int] = Counter()  # In a row, by model.
-        self._rests_until: dict[int, float] = {}
-        self._lock = threading.Lock()
+        self._failures = dict.fromkeys(self.models, 0)  # In a row.
+        self._at_limit = dict.fromkeys(self.models, False)  # Whether the last failure was a daily limit.
+        self._free_at = dict.fromkeys(self.models, 0.0)  # Infinite while a model is answering.
+        self._problem = ModelError("No model was available.")  # The last one, whichever question met it.
+        self._lock = threading.Lock()  # To take, free or remove a model. Never held while one is asked.
 
     @property
     def at_once(self) -> int:
@@ -170,57 +175,55 @@ class ModelTeam:
 
     def ask(self, prompt: str, system: str = "", max_tokens: int = 2048, temperature: float = 0.0, first: int = 0) -> Answer:
         """``first`` picks who is asked first, so several patches come from several models."""
-        slow: Counter[int] = Counter()
-        problem = ModelError("No model is left to ask.")
+        slow: Counter[Model] = Counter()
         give_up, waiting = self.clock() + self._GIVE_UP_S, False
-        while models := [m for m in self.models if slow[id(m)] < 2]:  # Every slow answer uses up quota.
-            model = self._take(models, first)
+        while models := [m for m in self.models if slow[m] < 2]:  # Every slow answer uses up quota.
+            model, wakes_at = self._take(models, first)
             if model is None:
-                if self.clock() >= give_up:
+                if wakes_at and all(self._at_limit[m] for m in self.models):
+                    raise ModelError(f"Every model has reached its daily limit. {self._problem}") from self._problem
+                if max(self.clock(), wakes_at) >= give_up:
                     break
-                if not waiting:
+                if wakes_at and not waiting:
                     logger.info("every model is busy; waiting")
-                waiting = True
+                    waiting = True
                 self.sleep(self._POLL_S)
                 continue
-            started = self.clock()
+            started, rest = self.clock(), 0.0
             try:
                 answer = model.ask(prompt, system, max_tokens, temperature)
-            except ModelBusy as exc:
-                problem = exc
-                slow[id(model)] += isinstance(exc, ModelSlow)
-                logger.info("%s (not asked again for %.0f s)", exc, self._rest(model, self.clock() - started))
-            except ModelError as exc:
-                problem = exc
-                self.models = [m for m in self.models if m is not model]
-                logger.warning("Not asking this model again: %s", exc)
-            else:
-                with self._lock:
-                    self._failures[id(model)] = 0
-                    self._rests_until.pop(id(model), None)
+                self._failures[model], self._at_limit[model] = 0, False
                 logger.info("%s answered in %.0f s (%d tokens)", answer.model, self.clock() - started, answer.output_tokens)
                 return answer
-        raise ModelError(str(problem)) from problem
+            except ModelBusy as exc:
+                slow[model] += isinstance(exc, ModelSlow)
+                rest = self._rest(model, exc, self.clock() - started)
+                logger.info("%s (not asked again for %.0f s)", exc, rest)
+            except ModelError as exc:
+                self._problem, rest = exc, math.inf
+                with self._lock:
+                    self.models = [m for m in self.models if m is not model]
+                logger.warning("Not asking this model again: %s", exc)
+            finally:
+                with self._lock:
+                    self._free_at[model] = self.clock() + rest
+        raise ModelError(str(self._problem)) from self._problem
 
-    def _take(self, models: list[Model], first: int) -> Model | None:
-        """A model that is not resting. After a failure only one thread at a time tries it again."""
+    def _take(self, models: list[Model], first: int) -> tuple[Model | None, float]:
+        """Take a free model. If there is none, tell when the first one wakes up, or 0 while one of them is answering."""
         with self._lock:
-            awake = [m for m in models if self._rests_until.get(id(m), 0.0) <= self.clock()]
-            if not awake:
-                return None
-            model = awake[first % len(awake)]
-            if self._failures[id(model)]:
-                self._rests_until[id(model)] = math.inf  # Until this call ends.
-            return model
+            if free := [m for m in models if self._free_at[m] <= self.clock()]:
+                model = free[first % len(free)]
+                self._free_at[model] = math.inf
+                return model, 0.0
+            times = [self._free_at[m] for m in models]
+            return None, 0.0 if math.inf in times else min(times)
 
-    def _rest(self, model: Model, took: float) -> float:
-        with self._lock:
-            if not self.clock() < self._rests_until.get(id(model), 0.0) < math.inf:
-                self._failures[id(model)] += 1  # Several threads refused at the same time are one failure.
-            rest = min(self._FIRST_REST_S * 2 ** (self._failures[id(model)] - 1), self._LONGEST_REST_S)
-            rest = max(rest, self._REST_PER_WASTED_S * took)
-            self._rests_until[id(model)] = self.clock() + rest
-            return rest
+    def _rest(self, model: Model, exc: ModelBusy, took: float) -> float:
+        self._problem, self._at_limit[model] = exc, isinstance(exc, DailyLimit)
+        rest = math.inf if self._at_limit[model] else self._FIRST_REST_S * 2 ** self._failures[model]
+        self._failures[model] += 1
+        return max(min(rest, self._LONGEST_REST_S), self._REST_PER_WASTED_S * took)
 
 
 def default_limits(names: list[str]) -> tuple[int, int]:
@@ -315,7 +318,9 @@ def _failure(name: str, detail: object, status: int = 0) -> ModelError:
         metadata = detail.get("metadata")
         raw = metadata.get("raw") if isinstance(metadata, dict) else None
         reason = str(raw or detail.get("message") or text)
+    reason = re.sub(r"\A.*?(?=Quota exceeded)", "", reason, flags=re.S)  # Google starts with general advice.
     message = f"{name}: HTTP {status}: {' '.join(reason.split())[:200]}"
-    daily = re.search(r"per[- ]?day|daily", text, re.I)  # Waiting minutes cannot help.
+    daily = re.search(r"per[- ]?day|daily", text, re.I)
     temporary = status in (0, 408, 409, 425, 429) or status >= 500
-    return ModelBusy(message) if temporary and not daily else ModelError(message)
+    kind = ModelError if not temporary else DailyLimit if daily else ModelBusy
+    return kind(message)

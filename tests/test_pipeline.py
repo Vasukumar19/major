@@ -26,6 +26,7 @@ from patchforge.choose import Candidate, choose
 from patchforge.finder import CodeUnit
 from patchforge.models import (
     Answer,
+    DailyLimit,
     HostedModel,
     ModelBusy,
     ModelError,
@@ -528,26 +529,43 @@ def test_thinking_written_into_the_answer_is_removed(server):
 
 def test_errors_are_sorted_into_temporary_and_final(server):
     model = HostedModel("x", "m", server.url, "k")
-    for status, body, busy in [
-        (429, "rate-limited upstream", True),
-        (429, '{"error": {"message": "Provider error", "code": 429, "metadata": {"raw": "m is busy"}}}', True),
-        (429, '{"error": {"message": "Rate limit exceeded: free-models-per-day"}}', False),
-        (503, "overloaded", True),
-        (429, "limit: free-models-per-day", False),
-        (401, "bad key", False),
-        (400, '[{"error": {"code": 400, "message": "Please pass a valid API key"}}]', False),
-        (200, 'data: {"error": {"code": 502, "message": "upstream"}}\n', True),
-        (200, 'data: {"error": {"code": 400, "message": "too long"}}\n', False),
-        (200, "", True),
+    for status, body, kind in [
+        (429, "rate-limited upstream", ModelBusy),
+        (429, '{"error": {"message": "Provider error", "code": 429, "metadata": {"raw": "m is busy"}}}', ModelBusy),
+        (429, '{"error": {"message": "Rate limit exceeded: free-models-per-day"}}', DailyLimit),
+        (503, "overloaded", ModelBusy),
+        (429, "limit: free-models-per-day", DailyLimit),
+        (401, "bad key", ModelError),
+        (400, '[{"error": {"code": 400, "message": "Please pass a valid API key"}}]', ModelError),
+        (400, "Unknown setting in the question 'Why is the daily report empty?'", ModelError),
+        (200, 'data: {"error": {"code": 502, "message": "upstream"}}\n', ModelBusy),
+        (200, 'data: {"error": {"code": 400, "message": "too long"}}\n', ModelError),
+        (200, "", ModelBusy),
     ]:
         server.replies.append((status, [body]))
         with pytest.raises(ModelError) as error:
             model.ask("p")
-        assert isinstance(error.value, ModelBusy) is busy, body
+        assert type(error.value) is kind, body
         if "m is busy" in body:
             assert str(error.value) == "x: HTTP 429: m is busy"
         if "valid API key" in body:
             assert str(error.value) == "x: HTTP 400: Please pass a valid API key"
+
+
+def test_the_message_says_which_limit_was_reached(server):
+    text = ("You exceeded your current quota, please check your plan and billing details. For more information on this error, "
+            "head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: "
+            "https://aistudio.google.com/rate-limit. \n* Quota exceeded for metric: "
+            "generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-3.6-flash, "
+            "description: Generate content requests per day limit exceeded on Free Tier. See "
+            "https://aistudio.google.com/docs/rate-limits.\nPlease retry in 19h35m30.618699565s.")
+    details = [{"violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]
+    server.replies.append((429, [json.dumps([{"error": {"code": 429, "message": text, "details": details}}])]))
+    with pytest.raises(DailyLimit) as error:
+        HostedModel("x", "m", server.url, "k").ask("p")
+    message = str(error.value)
+    assert message.startswith("x: HTTP 429: Quota exceeded for metric: generativelanguage") and len(message) <= 220
+    assert "limit: 20, model: gemini-3.6-flash" in message and "requests per day" in message
 
 
 def test_official_report_is_summarised():
@@ -597,12 +615,18 @@ class Clock:
 
 
 class Fake:
+    """Raises its errors one after another, then answers. ``during`` is called once, while it is being asked."""
+
     def __init__(self, name, *errors, took=0.0):
-        self.name, self.errors, self.took, self.calls, self.clock = name, list(errors), took, 0, None
+        self.name, self.errors, self.took, self.calls = name, list(errors), took, 0
+        self.clock = self.during = None
 
     def ask(self, *args):
         self.calls += 1
         self.clock.now += self.took
+        during, self.during = self.during, None
+        if during:
+            during()
         if self.errors:
             raise self.errors.pop(0)
         return Answer("ok", self.name)
@@ -615,68 +639,138 @@ def team_of(*models):
     return ModelTeam(list(models), clock.sleep, clock), clock
 
 
+def reply(team, first=0):
+    """Who answers a question, or why nobody does."""
+    try:
+        return team.ask("p", first=first).model
+    except ModelError as exc:
+        return str(exc)
+
+
 def test_team_uses_another_model_before_it_waits():
     team, clock = team_of(Fake("a", ModelBusy("429")), Fake("b"))
-    assert team.ask("p").model == "b" and clock.slept == 0
+    assert reply(team) == "b" and clock.slept == 0
     clock.now += 60
-    assert [team.ask("p", first=n).model for n in range(3)] == ["a", "b", "a"]
+    assert [reply(team, first=n) for n in range(3)] == ["a", "b", "a"]
 
 
-def test_a_busy_model_rests_longer_each_time_and_all_questions_know():
+def test_a_model_gets_one_question_at_a_time(caplog):
+    caplog.set_level("INFO")
+    heard = []
+    a = Fake("a")
+    team, clock = team_of(a, Fake("b", ModelBusy("503")))
+    a.during = lambda: heard.append(reply(team))
+    assert reply(team) == "a" and heard == ["b"] and clock.slept == 30 and a.calls == 1
+
+    alone = Fake("alone")
+    team, clock = team_of(alone)
+    alone.during = lambda: heard.append(reply(team))
+    assert reply(team) == "alone" and alone.calls == 1
+    assert heard == ["b", "No model was available."] and clock.slept == 1800  # It could have become free any moment.
+    assert "every model is busy" not in caplog.text
+    assert reply(team) == "alone"
+
+
+def test_a_busy_model_rests_longer_each_time_and_all_questions_know(caplog):
+    caplog.set_level("INFO")
     team, clock = team_of(Fake("only", *[ModelBusy("429")] * 4))
-    assert team.ask("p").model == "only" and clock.slept == 20 + 40 + 80 + 160
+    assert reply(team) == "only" and clock.slept == 30 + 60 + 120 + 240
+    assert caplog.text.count("every model is busy; waiting") == 1
 
-    busy = Fake("busy", ModelBusy("503"))
+    busy = Fake("busy", *[ModelBusy("503")] * 9)
     team, clock = team_of(busy, Fake("other"))
-    assert [team.ask("p").model for _ in range(3)] == ["other"] * 3 and busy.calls == 1
-    clock.now += 20
-    assert team.ask("p").model == "busy"
+    for calls, rest in enumerate([30, 60, 120, 240, 480, 960, 1920, 3600, 3600], 1):
+        assert reply(team) == "other" and busy.calls == calls
+        clock.now += rest - 1
+        assert reply(team) == "other" and busy.calls == calls
+        clock.now += 1
+    assert reply(team) == "busy"
+    busy.errors = [ModelBusy("503")]
+    assert reply(team) == "other"
+    clock.now += 30  # Its answer made it start again with a short rest.
+    assert reply(team) == "busy"
 
 
 def test_a_model_rests_three_times_as_long_as_it_wasted():
     slow = Fake("slow", ModelSlow("late"), took=120)
     team, clock = team_of(slow, Fake("good"))
-    assert team.ask("p").model == "good" and slow.calls == 1
+    assert reply(team) == "good" and slow.calls == 1
     clock.now += 350
-    assert team.ask("p").model == "good" and slow.calls == 1
+    assert reply(team) == "good" and slow.calls == 1
     clock.now += 20
-    assert team.ask("p").model == "slow"
+    assert reply(team) == "slow"
+
+    team, clock = team_of(Fake("slow", ModelSlow("late"), took=11))
+    assert reply(team) == "slow" and clock.slept == 34  # It looks for a free model every 2 seconds.
 
 
 def test_team_gives_up_in_the_end():
     bad, good = Fake("bad", ModelError("401")), Fake("good")
     team, clock = team_of(bad, good)
-    assert [team.ask("p").model for _ in range(2)] == ["good"] * 2 and bad.calls == 1
-    for errors, calls, message in [
-        ([ModelError("free-models-per-day")], 1, "per-day"),  # Waiting cannot help.
-        ([ModelSlow("late")] * 9, 2, "late"),  # Every slow answer uses up quota.
-        ([ModelBusy("503")] * 99, 7, "503"),
+    assert [reply(team) for _ in range(2)] == ["good"] * 2 and bad.calls == 1 and team.models == [good]
+    for errors, calls, slept in [
+        ([ModelError("401")], 1, 0),
+        ([ModelSlow("late")] * 9, 2, 30),  # Every slow answer uses up quota.
+        ([ModelBusy("503")] * 99, 6, 930),  # The next rest would end after more than 1800 seconds.
     ]:
         model = Fake("a", *errors)
         team, clock = team_of(model)
-        with pytest.raises(ModelError, match=message):
-            team.ask("p")
-        assert model.calls == calls and clock.slept <= 1800
+        assert reply(team) == str(errors[0]) and (model.calls, clock.slept) == (calls, slept)
 
 
-def test_after_a_failure_only_one_question_tries_a_model_again():
-    class Probed(Fake):
+def test_a_daily_limit_is_a_long_rest():
+    # Google had passed the question on to a model that had reached its limit.
+    limit = DailyLimit("limit: 20, model: gemini-3.6-flash")
+    passed_on = Fake("gemini-3.5-flash", limit)
+    team, clock = team_of(passed_on, Fake("other", ModelBusy("503")))
+    assert reply(team) == "other" and clock.slept == 30  # One of them may still answer, so waiting makes sense.
+    clock.now += 3569
+    assert reply(team) == "other" and passed_on.calls == 1
+    clock.now += 1
+    assert reply(team) == "gemini-3.5-flash"
+
+
+def test_team_stops_when_every_model_has_reached_its_daily_limit():
+    a, b = Fake("a", DailyLimit("20 per day")), Fake("b", DailyLimit("50 per day"))
+    team, clock = team_of(a, Fake("bad", ModelError("401")), b)
+    assert [reply(team) for _ in range(2)] == ["Every model has reached its daily limit. 50 per day"] * 2
+    assert a.calls == b.calls == 1 and clock.slept == 0  # Waiting minutes cannot help.
+
+    clock.now += 3600  # Perhaps it is a new day now.
+    heard, b.errors = [], [DailyLimit("50 per day")]
+    a.during = lambda: heard.append(reply(team))
+    assert reply(team) == "a" and heard == ["50 per day"] and clock.slept == 1800  # It waited for a, which was answering.
+    a.errors = [ModelBusy("503")]
+    assert reply(team) == "a" and clock.slept == 1800 + 30
+
+
+def test_a_model_is_free_again_after_an_unexpected_error():
+    team, clock = team_of(Fake("a", KeyError("a bug")))
+    with pytest.raises(KeyError):
+        team.ask("p")
+    assert reply(team) == "a" and clock.slept == 0
+
+
+def test_threads_never_ask_a_model_two_questions_at_once():
+    class Strict(Fake):
         def ask(self, *args):
-            if self.calls == 1:
-                self.meanwhile = team.ask("another question").model
+            assert self.turn.acquire(blocking=False), "asked while it was answering"
+            time.sleep(0.001)
+            self.turn.release()
             return super().ask(*args)
 
-    probed = Probed("probed", ModelBusy("503"))
-    team, clock = team_of(probed, Fake("other"))
-    assert team.ask("p").model == "other"
-    clock.now += 20
-    assert team.ask("p").model == "probed" and probed.meanwhile == "other"
+    def fast_clock():
+        time.sleep(0.0001)  # Lets another thread in while the team is choosing a model.
+        return time.monotonic() * 100
 
-
-def test_many_threads_can_share_a_team():
-    team, _ = team_of(*[Fake(n, *[ModelBusy("503")] * 5) for n in "abc"])
+    good, busy, wrong = Strict("good"), Strict("busy", *[ModelBusy("503")] * 99), Strict("wrong", ModelError("401"))
+    team, _ = team_of(busy, wrong, good)
+    for model in team.models:
+        model.turn = threading.Lock()
+    team.sleep, team.clock = lambda s: time.sleep(s / 100), fast_clock
     with ThreadPoolExecutor(8) as pool:
-        assert list(pool.map(lambda n: team.ask("p", first=n).text, range(300))) == ["ok"] * 300
+        assert list(pool.map(lambda n: reply(team, first=n), range(100))) == ["good"] * 100
+    assert team.models == [busy, good] and wrong.calls == 1
 
 
 def test_a_local_model_is_asked_one_question_at_a_time():
