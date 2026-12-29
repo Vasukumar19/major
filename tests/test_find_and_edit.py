@@ -230,6 +230,7 @@ def test_picks_are_matched_to_real_code():
     assert names("1. `shop/cart.py::Cart.apply_discount`\nother.py::x\ncart.py::round_up") == ["Cart.apply_discount", "round_up"]
     assert names("./src/shop/mail.py::mailer.send_mail") == ["send_mail"]
     assert names("shop/cart.py::Cart.nope") == ["Cart.apply_discount"]  # Right file, wrong name: its best match.
+    assert names("shop/mail.py\nshop/cart.py") == ["send_mail", "Cart.apply_discount"]  # The same without a name.
 
 
 def test_model_sees_the_names_of_files_the_search_ranked_low():

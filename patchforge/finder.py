@@ -203,9 +203,8 @@ class Finder:
             for start in range(len(parts)):  # The installed path differs from the repository's at the front.
                 tail = "/" + "/".join(parts[start:])
                 hits = [f"/{path}".endswith(tail) for path in paths]
-                if any(hits):
-                    share = sum(hits) if start == len(parts) - 1 else 1  # A bare file name can fit several files.
-                    return [hit / share for hit in hits]
+                if any(hits):  # A bare file name can fit several files.
+                    return [float(hit) for hit in hits]
         return [0.0] * len(paths)
 
     def units(self, path: str) -> list[CodeUnit]:

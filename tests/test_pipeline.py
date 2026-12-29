@@ -624,6 +624,7 @@ def test_errors_are_sorted_into_temporary_and_final(server):
         (400, '[{"error": {"code": 400, "message": "Please pass a valid API key"}}]', ModelError),
         (400, "Unknown setting in the question 'Why is the daily report empty?'", ModelError),
         (200, 'data: {"error": {"code": 502, "message": "upstream"}}\n', ModelBusy),
+        (200, event("It broke off in the mid"), ModelBusy),
         (200, 'data: {"error": {"code": 400, "message": "too long"}}\n', ModelError),
         (200, "", ModelBusy),
     ]:

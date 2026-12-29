@@ -51,7 +51,7 @@ class RepairTask:
 @dataclass(frozen=True)
 class Config:
     candidates: int = 5
-    files_considered: int = 8  # Shown as an outline when the model picks functions.
+    files_considered: int = 8  # Shown as an outline when the model picks functions. run.py shows 15 to hosted models.
     files_used: int = 3  # Searched for a fix even if the model did not pick them.
     edit_retries: int = 1  # Extra calls when an edit does not apply.
     test_files: int = 4

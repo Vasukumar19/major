@@ -21,7 +21,7 @@ import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -75,6 +75,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.getLogger("patchforge").setLevel(logging.INFO)
     num_ctx, max_tokens = default_limits(args.model)
     config = Config(candidates=args.candidates, num_ctx=args.num_ctx or num_ctx, max_tokens=args.max_tokens or max_tokens)
+    if config.num_ctx >= 32768:  # Room for more files. Beyond 15 a small Gemini model picked no better.
+        config = replace(config, files_considered=15)
     if config.num_ctx < 2 * config.max_tokens:
         parser.error(f"--num-ctx must be at least twice --max-tokens ({config.max_tokens})")
     models = build_models(args.model, config.num_ctx)

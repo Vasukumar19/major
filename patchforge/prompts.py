@@ -102,10 +102,10 @@ path/to/file.py::Class.method"""
 def parse_picks(reply: str, finder: Finder, ranked: list[str], issue: str) -> list[CodeUnit]:
     """Units named in the reply, in order, without repeats.
 
-    A name that does not exist in a real file stands for that file's best match.
+    A file without a name, or with one that does not exist, stands for that file's best match.
     """
     picks: list[CodeUnit] = []
-    for path, name in re.findall(r"([\w./\\-]{1,200}\.py)\s*::\s*([\w.]+)", reply):
+    for path, name in re.findall(r"([\w./\\-]{1,200}\.py)\b(?:\s*::\s*([\w.]+))?", reply):
         path = path.replace("\\", "/").removeprefix("./")
         if path not in ranked:  # A shortened or lengthened path means the best match with that ending.
             matches = [p for p in ranked if p.endswith("/" + path) or path.endswith("/" + p)]

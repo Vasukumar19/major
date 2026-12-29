@@ -105,6 +105,8 @@ class HostedModel:
                 self.options, self.must_think = _THINK_LITTLE, True
                 raise ModelSlow(str(exc)) from exc
             raise
+        if not finish:  # Seen in 4 of 322 answers of a free Gemini model.
+            raise ModelBusy(f"{self.name}: the answer broke off")
         answer = Answer(_without_thoughts("".join(text)), self.name, int(usage.get("prompt_tokens") or 0),
                         int(usage.get("completion_tokens") or 0), finish == "length")
         if answer.cut_off and not answer.text.strip():
