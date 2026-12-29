@@ -1,4 +1,4 @@
-"""Prompts and reply parsing for the three model calls: pick, reproduce, write."""
+"""Prompts and reply parsing for the model calls: pick, reproduce, write, revise."""
 from __future__ import annotations
 
 import re
@@ -42,9 +42,26 @@ def clip(text: str, limit: int) -> str:
     return f"{text[:head]}\n[... {len(text) - head - tail} characters left out ...]\n{text[len(text) - tail:]}"
 
 
-def pick_prompt(issue: str, finder: Finder, paths: list[str], budget: int) -> str:
-    """Ask which functions to change, given an outline of the best-matching files."""
-    share = max(300, budget // max(1, len(paths)))
+def file_list(paths: list[str], budget: int) -> str:
+    """File names grouped by folder. The first paths are kept when not all fit."""
+    folders: dict[str, list[str]] = {}
+    for path in paths:
+        folder, _, name = path.rpartition("/")
+        budget -= len(name) + 1 + (0 if folder in folders else len(folder) + 3)
+        if budget < 0:
+            break
+        folders.setdefault(folder, []).append(name)
+    return "\n".join(f"{folder or '.'}/: {' '.join(sorted(names))}" for folder, names in sorted(folders.items()))
+
+
+def pick_prompt(issue: str, finder: Finder, paths: list[str], others: list[str], budget: int) -> str:
+    """Ask which functions to change, given an outline of the best-matching files.
+
+    The other files are listed by name, because keyword search can miss the
+    right one while the model often recognises it.
+    """
+    listed = file_list(others, budget // 3)
+    share = max(300, (budget - len(listed)) // max(1, len(paths)))
     outlines = []
     for path in paths:
         by_match = finder.rank_units(issue, [path])
@@ -66,24 +83,33 @@ def pick_prompt(issue: str, finder: Finder, paths: list[str], budget: int) -> st
 These files may be related. Each lists some of its classes and functions:
 
 {chr(10).join(outlines)}
+{f"""
+Other files in the repository, by folder:
 
+{listed}
+""" if listed else ""}
 Which functions or classes most likely need to change to fix the issue? Think about where the wrong behaviour is produced, not only where it is noticed.
+Prefer the files outlined above, but name another file if it is clearly the right place.
 List 1 to 5, most likely first, one per line, in this form and with no other text:
 path/to/file.py::Class.method"""
 
 
-def parse_picks(reply: str, finder: Finder, allowed: list[str]) -> list[CodeUnit]:
-    """Units named in the reply that really exist, in order, without repeats."""
+def parse_picks(reply: str, finder: Finder, ranked: list[str], issue: str) -> list[CodeUnit]:
+    """Units named in the reply, in order, without repeats.
+
+    A name that does not exist in a real file stands for that file's best match.
+    """
     picks: list[CodeUnit] = []
     for path, name in re.findall(r"([\w./\\-]+\.py)\s*::\s*([\w.]+)", reply):
         path = path.replace("\\", "/").removeprefix("./")
-        if path not in allowed:
-            matches = [p for p in allowed if p.endswith("/" + path) or path.endswith("/" + p)]
-            if len(matches) != 1:
+        if path not in ranked:  # A shortened or lengthened path means the best match with that ending.
+            matches = [p for p in ranked if p.endswith("/" + path) or path.endswith("/" + p)]
+            if not matches:
                 continue
             path = matches[0]
         units = finder.units(path)
         found = [u for u in units if u.name == name] or [u for u in units if u.name.split(".")[-1] == name.split(".")[-1]]
+        found = found or finder.rank_units(issue, [path])[:1]
         if found and found[0] not in picks:
             picks.append(found[0])
     return picks
@@ -176,21 +202,65 @@ That could not be applied:
 Send all the edits again, corrected, in the same format."""
 
 
-def reproduce_prompt(issue: str, test_path: str, example: str) -> str:
+def revise_prompt(issue: str, context: str, diff: str, problem: str, limit: int) -> str:
+    """Ask for a better patch. ``limit`` caps the characters used by the diff and the problem."""
+    return f"""A user reported this issue:
+
+<issue>
+{issue}
+</issue>
+
+Relevant code, before any change:
+
+{context}
+
+This patch was tried:
+
+```diff
+{clip(diff, limit * 2 // 5)}
+```
+
+It is not good enough yet. {clip(problem, limit * 3 // 5)}
+
+First explain in one or two sentences what is still wrong. Then write the complete fix again, as edits to the code before any change.
+
+{_EDIT_FORMAT}"""
+
+
+def reproduce_prompt(issue: str, context: str, test_path: str, example: str) -> str:
     sample = f"\nAn existing test file in the same folder starts like this:\n```python\n{example}\n```\n" if example else ""
     return f"""A user reported this issue:
 
 <issue>
 {issue}
 </issue>
+
+The code it is probably about:
+
+{context}
 {sample}
 Write a pytest file, {test_path}, that shows the bug:
 - It must fail on the current code because of the bug, and pass once the bug is fixed.
 - Check the behaviour the issue asks for. Do not check internal details of one particular fix.
-- Do not use the network, sleep, or files outside a temporary folder.
+- Do not use the network, sleep, or files outside a temporary folder. Use a small stand-in object where a real one would need them.
+- It must run with the Python and pytest version of this repository, which may be old.
 - Keep it to one to three short test functions.
 
 Answer with the complete file in one ```python block and no other code."""
+
+
+def retry_test_prompt(original: str, code: str, problem: str, limit: int) -> str:
+    return f"""{original}
+
+You answered:
+
+```python
+{clip(code, limit // 2)}
+```
+
+{clip(problem, limit // 2)}
+
+Send the complete corrected file."""
 
 
 def parse_code_block(reply: str) -> str:

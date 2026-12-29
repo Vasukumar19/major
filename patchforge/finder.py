@@ -2,7 +2,7 @@
 
 Scores depend only on how well the code matches the issue text. Popularity,
 churn and call-graph size are deliberately not used: they made V1 favour busy
-files over relevant ones (see docs/V3_DESIGN.md).
+files over relevant ones (see docs/HISTORY.md).
 """
 from __future__ import annotations
 

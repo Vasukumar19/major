@@ -7,30 +7,21 @@ __pycache__/
 .pytest_tmp/
 .patchforge_cache/
 
-# Generated experiment artifacts and cloned benchmark checkouts
+# Written by runs
 logs/
 playground/
-experiments/**/repos/
-experiments/**/work/
-experiments/**/graphs/
-experiments/**/structures/
-experiments/**/trajectory.json
-experiments/**/state.json
-
-# Ignore scratch and intermediate run dirs
 scratch/
 repos/
-third_party/
+/results/
 
-# Benchmark results: preserve frozen cohorts, ignore ephemeral runs
-results/*
-!results/v17_orchestrator/
-!results/v18_orchestrator/
-!results/v19_orchestrator/
-!results/v2_pilot/
-!results/v05_14b/
-!results/v05_baseline/
-!results/reasoning_failure_dataset.json
+# Written by the old engines
+legacy/experiments/**/repos/
+legacy/experiments/**/work/
+legacy/experiments/**/graphs/
+legacy/experiments/**/structures/
+legacy/experiments/**/trajectory.json
+legacy/experiments/**/state.json
+legacy/results/episodes/
 
 # Local tooling and temporary files
 .vscode/

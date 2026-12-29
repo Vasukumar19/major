@@ -19,6 +19,8 @@ class Candidate:
     broken_tests: list[str] | None = None  # None: existing tests were not run.
     fixes_issue: bool | None = None  # Result of the issue-derived test; None: no such test.
     votes: int = 0
+    feedback: str = ""  # Test output that shows what is still wrong.
+    revises: int | None = None  # The candidate this one is a second attempt at.
     replies: list[str] = field(default_factory=list)
 
     @property

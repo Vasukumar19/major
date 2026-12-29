@@ -1,10 +1,8 @@
-# PatchForge AI - Dependencies
-networkx>=3.0
-datasets>=2.16.0
-requests>=2.28.0
-python-dotenv>=1.0.0
+python-dotenv>=1.0
 
-# Evaluation & Testing
-swebench>=2.0.0
-pytest>=8.0.0
-pytest-timeout>=2.2.0
+# Only for benchmark tasks: the full task list and the official score
+datasets>=2.16
+swebench>=2.0
+
+# Tests
+pytest>=8.0

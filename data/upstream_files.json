@@ -1,6 +1,18 @@
 {
   "_about": "Source files changed by the real upstream fix of each task, read from the upstream pull requests. For scoring the finder only; the engine must never read this file.",
   "files": {
+    "django__django-10914": [
+      "django/conf/global_settings.py"
+    ],
+    "django__django-11039": [
+      "django/core/management/commands/sqlmigrate.py"
+    ],
+    "django__django-13401": [
+      "django/db/models/fields/__init__.py"
+    ],
+    "django__django-13447": [
+      "django/contrib/admin/sites.py"
+    ],
     "pallets__flask-4045": [
       "src/flask/blueprints.py"
     ],
@@ -46,6 +58,9 @@
     "pytest-dev__pytest-5227": [
       "src/_pytest/logging.py"
     ],
+    "pytest-dev__pytest-5413": [
+      "src/_pytest/_code/code.py"
+    ],
     "pytest-dev__pytest-5495": [
       "src/_pytest/assertion/util.py"
     ],
@@ -60,6 +75,15 @@
     ],
     "pytest-dev__pytest-7490": [
       "src/_pytest/skipping.py"
+    ],
+    "sympy__sympy-12419": [
+      "sympy/matrices/expressions/matexpr.py"
+    ],
+    "sympy__sympy-13437": [
+      "sympy/functions/combinatorial/numbers.py"
+    ],
+    "sympy__sympy-15609": [
+      "sympy/printing/latex.py"
     ]
   }
 }

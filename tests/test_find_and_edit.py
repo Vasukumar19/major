@@ -1,12 +1,12 @@
-"""V3: finding code and applying model edits."""
+"""finding code and applying model edits."""
 import subprocess
 
 import pytest
 
-from patchforge.v3 import prompts
-from patchforge.v3.edits import Edit, apply_edits, normalized, parse_edits, unified_diff
-from patchforge.v3.finder import Finder, list_units, tokenize
-from patchforge.v3.snapshot import RepoSnapshot, is_source_file, is_test_file
+from patchforge import prompts
+from patchforge.edits import Edit, apply_edits, normalized, parse_edits, unified_diff
+from patchforge.finder import Finder, list_units, tokenize
+from patchforge.snapshot import RepoSnapshot, is_source_file, is_test_file
 
 CART = '''import math
 
@@ -164,10 +164,25 @@ def test_votes_ignore_comments_and_layout():
     assert normalized({"a.py": "x = 1\n"}) != normalized({"a.py": "x = 2\n"})
 
 
-def test_picks_must_exist():
+def test_picks_are_matched_to_real_code():
     finder = Finder(RepoSnapshot(FILES))
-    text = "1. `shop/cart.py::Cart.apply_discount`\nshop/cart.py::Cart.nope\nother.py::x\ncart.py::round_up"
-    assert [u.name for u in prompts.parse_picks(text, finder, ["shop/cart.py"])] == ["Cart.apply_discount", "round_up"]
+    ranked = ["shop/cart.py", "shop/mail.py"]
+
+    def names(reply):
+        return [u.name for u in prompts.parse_picks(reply, finder, ranked, "discount percent")]
+
+    assert names("1. `shop/cart.py::Cart.apply_discount`\nother.py::x\ncart.py::round_up") == ["Cart.apply_discount", "round_up"]
+    assert names("./src/shop/mail.py::mailer.send_mail") == ["send_mail"]
+    assert names("shop/cart.py::Cart.nope") == ["Cart.apply_discount"]  # Right file, wrong name: its best match.
+
+
+def test_model_sees_the_names_of_files_the_search_ranked_low():
+    finder = Finder(RepoSnapshot(FILES))
+    prompt = prompts.pick_prompt("issue", finder, ["shop/cart.py"], ["shop/mail.py", "a.py", "shop/b.py"], 3000)
+    assert "./: a.py\nshop/: b.py mail.py" in prompt
+    assert "Other files" not in prompts.pick_prompt("issue", finder, ["shop/cart.py"], [], 3000)
+    many = [f"pkg{n // 9}/module{n}.py" for n in range(5000)]
+    assert 800 < len(prompts.file_list(many, 1000)) <= 1000 and "module0.py" in prompts.file_list(many, 1000)
 
 
 def test_long_files_are_cut_to_the_functions_that_matter():

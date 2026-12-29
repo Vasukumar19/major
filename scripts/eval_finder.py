@@ -1,4 +1,4 @@
-"""Measure how often V3's file finder ranks the right file near the top.
+"""Measure how often the file finder ranks the right file near the top.
 
 Needs no model and no Docker. "Right" means a source file that the real
 upstream fix changed; that answer is used here for scoring only.
@@ -7,7 +7,7 @@ upstream fix changed; that answer is used here for scoring only.
     python scripts/eval_finder.py --saved
 
     # All 300 SWE-bench Lite tasks (downloads the dataset and 12 repositories):
-    python scripts/eval_finder.py --dataset SWE-bench/SWE-bench_Lite --out results/v3_finder.json
+    python scripts/eval_finder.py --dataset SWE-bench/SWE-bench_Lite --out results/finder.json
 """
 from __future__ import annotations
 
@@ -21,16 +21,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from patchforge.v3.finder import Finder  # noqa: E402
-from patchforge.v3.snapshot import RepoSnapshot, is_source_file  # noqa: E402
-from patchforge.v3.tasks import dataset_rows, ensure_history, saved_rows  # noqa: E402
+from patchforge.finder import Finder  # noqa: E402
+from patchforge.snapshot import RepoSnapshot, is_source_file  # noqa: E402
+from patchforge.tasks import DATA, dataset_rows, ensure_history, saved_rows  # noqa: E402
 
 CUTOFFS = (1, 3, 5, 10)
 
 
 def with_answers(rows: list[dict]) -> list[dict]:
     """Add the files changed by the real fix, from the record or from the saved list."""
-    saved = json.loads((ROOT / "experiments/v3_finder/upstream_files.json").read_text("utf-8"))["files"]
+    saved = json.loads((DATA / "upstream_files.json").read_text("utf-8"))["files"]
     tasks = []
     for row in rows:
         answer = saved.get(row["instance_id"], [])
@@ -54,7 +54,7 @@ def evaluate(job: tuple[dict, str]) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--saved", action="store_true", help="use the issue texts saved in experiments/phase_c")
+    source.add_argument("--saved", action="store_true", help="use the issue texts saved in data/saved_tasks.jsonl")
     source.add_argument("--dataset", help="Hugging Face dataset name, or a local .jsonl file with the same fields")
     parser.add_argument("--limit", type=int, default=0, help="only the first N tasks")
     parser.add_argument("--workers", type=int, default=4)

@@ -15,8 +15,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from patchforge.v2.workspaces import WorkspaceManager
-
 _PYTEST = ["-m", "pytest", "-q", "-rA", "--tb=short", "-p", "no:cacheprovider"]
 
 
@@ -31,6 +29,7 @@ class TestRun:
     exit_code: int | None
     output: str
     timed_out: bool = False
+    errors: int = 0  # Tests that broke outside their own body, e.g. a missing fixture.
 
     @property
     def all_passed(self) -> bool:
@@ -38,8 +37,16 @@ class TestRun:
 
     @property
     def tests_ran(self) -> bool:
-        """False when pytest stopped before running tests, e.g. on an import error."""
-        return not self.timed_out and self.exit_code in (0, 1)
+        """False when pytest could not run the tests properly, e.g. because of an import error."""
+        return not self.timed_out and self.exit_code in (0, 1) and not self.errors
+
+    def failures(self, limit: int = 2500) -> str:
+        """The part of the output that explains what went wrong."""
+        if self.timed_out:
+            return "The tests did not finish in time."
+        text = self.output.partition("short test summary info")[0]
+        start = max(text.find(" FAILURES "), text.find(" ERRORS "))
+        return text[max(start, 0):].strip("= \n")[-limit:]
 
 
 class TestRunner(Protocol):
@@ -53,7 +60,7 @@ def parse_run(output: str, exit_code: int | None, timed_out: bool = False) -> Te
     # Only the final summary counts: a test may print lines that look like results.
     summary = output.rpartition("short test summary info")[2] if "short test summary info" in output else ""
     passed = frozenset(m.strip() for m in re.findall(r"^PASSED (.+)$", summary, re.M))
-    return TestRun(passed, exit_code, output, timed_out)
+    return TestRun(passed, exit_code, output, timed_out, len(re.findall(r"^ERROR ", summary, re.M)))
 
 
 class DockerTestRunner:
@@ -127,17 +134,18 @@ class LocalTestRunner:
         self.timeout_s = timeout_s
 
     def run(self, changes: dict[str, str], test_files: list[str]) -> TestRun:
-        folder = tempfile.mkdtemp(prefix="patchforge-v3-")
+        folder = tempfile.mkdtemp(prefix="patchforge-")
+        copy = Path(folder, "repo")
         try:
-            manager = WorkspaceManager(folder)
-            workspace = manager.create(self.repo_dir, base_revision="")
+            # Links are copied as plain files, so nothing here can write through to the original.
+            shutil.copytree(self.repo_dir, copy, ignore=shutil.ignore_patterns(".git"), ignore_dangling_symlinks=True)
             for path, text in changes.items():
-                target = manager.resolve_file(workspace, path)
+                target = copy / _inside(path)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(text.encode("utf-8", "surrogateescape"))
             env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
             try:
-                done = subprocess.run([sys.executable, *_PYTEST, *test_files], cwd=workspace.root,
+                done = subprocess.run([sys.executable, *_PYTEST, *test_files], cwd=copy,
                                       env=env, capture_output=True, timeout=self.timeout_s)
             except subprocess.TimeoutExpired as exc:
                 return parse_run(_text(exc.stdout, exc.stderr), None, timed_out=True)
@@ -146,14 +154,18 @@ class LocalTestRunner:
             shutil.rmtree(folder, ignore_errors=True)
 
 
+def _inside(path: str) -> str:
+    if Path(path).is_absolute() or ".." in re.split(r"[/\\]", path):
+        raise ValueError(f"Path leaves the repository: {path}")
+    return path
+
+
 def _tar(files: dict[str, str]) -> bytes:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w") as archive:
         for path, text in sorted(files.items()):
-            if path.startswith("/") or ".." in path.split("/"):
-                raise ValueError(f"Path leaves the repository: {path}")
             data = text.encode("utf-8", "surrogateescape")
-            info = tarfile.TarInfo(path)
+            info = tarfile.TarInfo(_inside(path))
             info.size, info.mode = len(data), 0o644
             archive.addfile(info, io.BytesIO(data))
     return buffer.getvalue()

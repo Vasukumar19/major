@@ -1,1 +1,1 @@
-"""PatchForge: low-cost, evidence-driven repair orchestration (Phase 1)."""
+"""PatchForge: find the bug, write several patches, check them, choose one. See docs/DESIGN.md."""

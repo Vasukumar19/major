@@ -1,5 +1,7 @@
-"""V3: checking, choosing, model calls and the whole pipeline with a scripted model."""
+"""checking, choosing, model calls and the whole pipeline with a scripted model."""
 import json
+import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -7,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from patchforge.v3.checks import (
+from patchforge.checks import (
     CheckError,
     DockerTestRunner,
     LocalTestRunner,
@@ -15,8 +17,8 @@ from patchforge.v3.checks import (
     _tar,
     parse_run,
 )
-from patchforge.v3.choose import Candidate, choose
-from patchforge.v3.models import (
+from patchforge.choose import Candidate, choose
+from patchforge.models import (
     Answer,
     HostedModel,
     ModelBusy,
@@ -26,8 +28,8 @@ from patchforge.v3.models import (
     OllamaModel,
     build_models,
 )
-from patchforge.v3.runner import RepairTask, V3Config, V3Report, V3Runner
-from patchforge.v3.snapshot import RepoSnapshot
+from patchforge.runner import Config, RepairTask, Report, Runner
+from patchforge.snapshot import RepoSnapshot
 
 CART = "def discount(price, percent):\n    return price * percent / 100\n\n\ndef label(price):\n    return f'{price} EUR'\n"
 TEST = "from cart import discount, label\n\n\ndef test_label():\n    assert label(3) == '3 EUR'\n\n\ndef test_zero():\n    assert discount(0, 10) == 0\n"
@@ -41,10 +43,13 @@ def patch(search, replace):
     return f"### cart.py\n<<<<<<< SEARCH\n{search}\n=======\n{replace}\n>>>>>>> REPLACE"
 
 
+GOOD_PATCH = patch(OLD, GOOD)
+
+
 class ScriptedModel:
     """Answers each kind of prompt from its own list; the last answer repeats."""
 
-    def __init__(self, picks=("cart.py::discount",), tests=(ISSUE_TEST,), patches=(patch(OLD, GOOD),)):
+    def __init__(self, picks=("cart.py::discount",), tests=(ISSUE_TEST,), patches=(GOOD_PATCH,)):
         self.answers = {"pick": list(picks), "test": list(tests), "patch": list(patches)}
         self.prompts = []
 
@@ -66,7 +71,7 @@ def repo(tmp_path):
 
 def run(repo, model, tests=True, **config):
     runner = LocalTestRunner(repo, allow_host_execution=True) if tests else None
-    return V3Runner(model, "scripted", runner, V3Config(**{"candidates": 3, **config})).run(
+    return Runner(model, "scripted", runner, Config(**{"candidates": 3, **config})).run(
         RepairTask("toy", ISSUE), RepoSnapshot.from_dir(repo))
 
 
@@ -106,12 +111,50 @@ def test_no_usable_patch_gives_an_empty_result_not_a_crash(repo):
     assert report.patch == "" and report.chosen is None and report.confidence == "none"
 
 
+def test_a_failed_patch_gets_a_second_attempt_that_sees_why(repo):
+    wrong = patch(OLD, "    return price * percent / 50")
+    breaks = patch(OLD, "    return price - 20")
+    model = ScriptedModel(patches=[wrong, breaks, GOOD_PATCH])
+    report = run(repo, model, candidates=2)
+    first, second, third = report.candidates
+    assert first["fixes_issue"] is False and second["broken_tests"] == ["test_cart.py::test_zero"]
+    assert third["revises"] == 0 and report.chosen == 2 and report.confidence == "high"
+    assert "-    return price * percent / 100\n+    return price * percent / 50" in model.prompts[-1]
+    assert "assert 40.0 == 180" in model.prompts[-1]
+    assert report.complete and report.model_calls == 5
+
+
+def test_test_writer_is_told_why_its_test_was_refused(repo):
+    passes = "```python\ndef test_x():\n    assert True\n```"
+    no_fixture = "```python\ndef test_x(nope):\n    assert False\n```"
+    model = ScriptedModel(tests=[passes, no_fixture, ISSUE_TEST])
+    report = run(repo, model, issue_test_tries=3)
+    asked = [p for p in model.prompts if "Write a pytest file" in p]
+    assert "def discount(price, percent)" in asked[0]
+    assert "passes on the current code" in asked[1] and "fixture 'nope' not found" in asked[2]
+    assert "test_reduced_price" in report.issue_test
+
+
+def test_random_test_failures_are_not_blamed_on_the_patch(repo):
+    class Flaky:
+        calls = 0
+
+        def run(self, changes, test_files):
+            self.calls += 1
+            alone = "::" in test_files[0]
+            return TestRun(frozenset({"a::t", "a::u"} if alone or not changes else {"a::u"}), 0, "")
+
+    report = Runner(ScriptedModel(), "scripted", Flaky(), Config(candidates=1)).run(
+        RepairTask("toy", ISSUE), RepoSnapshot.from_dir(repo))
+    assert report.candidates[0]["broken_tests"] == [] and report.confidence == "medium"
+
+
 def test_missing_docker_still_yields_a_patch(repo):
     class NoDocker:
         def run(self, changes, test_files):
             raise CheckError("Docker did not answer")
 
-    report = V3Runner(ScriptedModel(), "scripted", NoDocker(), V3Config(candidates=1)).run(
+    report = Runner(ScriptedModel(), "scripted", NoDocker(), Config(candidates=1)).run(
         RepairTask("toy", ISSUE), RepoSnapshot.from_dir(repo))
     assert report.patch and report.confidence == "low" and "Docker did not answer" in report.notes[0]
 
@@ -121,7 +164,7 @@ def test_model_outage_is_reported(repo, tmp_path):
         def ask(self, *args, **kwargs):
             raise ModelError("HTTP 401")
 
-    report = V3Runner(Down(), "down").run(RepairTask("toy", ISSUE), RepoSnapshot.from_dir(repo))
+    report = Runner(Down(), "down").run(RepairTask("toy", ISSUE), RepoSnapshot.from_dir(repo))
     assert "HTTP 401" in report.notes[0]
     assert json.loads(report.save(tmp_path / "out").read_text())["patch"] == ""
 
@@ -137,28 +180,42 @@ def test_a_limit_in_the_middle_keeps_the_patches_already_written(repo, tmp_path)
     assert report.confidence == "high" and len(report.candidates) == 1 and not report.complete
     assert "Only 1 of 3" in report.notes[0]
     report.save(tmp_path / "out")
-    assert V3Report.load(tmp_path / "out", "toy") == report and V3Report.load(tmp_path, "toy") is None
+    assert Report.load(tmp_path / "out", "toy") == report and Report.load(tmp_path, "toy") is None
 
 
 def test_engine_never_sees_benchmark_answers(repo):
     row = {"instance_id": "toy", "problem_statement": ISSUE, "repo": "a/b", "base_commit": "c", "hints_text": "SECRET",
            "FAIL_TO_PASS": '["SECRET"]', "PASS_TO_PASS": '["SECRET"]', "patch": "SECRET", "test_patch": "SECRET"}
     model = ScriptedModel()
-    report = V3Runner(model, "scripted").run(RepairTask.from_row(row), RepoSnapshot.from_dir(repo))
+    report = Runner(model, "scripted").run(RepairTask.from_row(row), RepoSnapshot.from_dir(repo))
     assert report.patch
     assert "SECRET" not in "".join(model.prompts) + json.dumps(report.candidates)
 
 
 def test_prompts_fit_the_context_window(tmp_path):
+    class AlwaysFailing:
+        def run(self, changes, test_files):
+            log = "= FAILURES =\n" + "E  boom\n" * 5000
+            return TestRun(frozenset() if changes else frozenset({"a::t"}), 1, log, errors=self.errors)
+
     folder = tmp_path / "big"
     folder.mkdir()
     for n in range(8):
         body = "\n\n".join(f"def discount_{i}(price):\n    return price * {i}" for i in range(900))
         (folder / f"cart{n}.py").write_text(body + "\n")
-    model = ScriptedModel(patches=["x" * 20000])
-    config = V3Config()
-    V3Runner(model, "scripted", None, config).run(RepairTask("big", "discount price " * 5000), RepoSnapshot.from_dir(folder))
-    assert max(map(len, model.prompts)) <= config.prompt_chars
+    (folder / "test_cart0.py").write_text("# discount\n" + "x = 1  # a long line of filler text\n" * 400)
+    long_edit = "### cart0.py\n<<<<<<< SEARCH\n    return price * 7\n=======\n" + "    price += 1\n" * 2000 + ">>>>>>> REPLACE"
+    long_test = "```python\ndef test_x():\n" + "    assert 1\n" * 3000 + "```"
+    config = Config()
+    unusable = "x" * 20000
+    # First the test is accepted and the second attempt fails too; then the test is refused and asked for again.
+    for errors, patches in [(0, [long_edit] * 5 + [unusable]), (1, [unusable])]:
+        model, tests = ScriptedModel(patches=patches, tests=[long_test]), AlwaysFailing()
+        tests.errors = errors
+        report = Runner(model, "scripted", tests, config).run(
+            RepairTask("big", "discount price " * 5000), RepoSnapshot.from_dir(folder))
+        assert report.model_calls == (9 if errors == 0 else 13)
+        assert max(map(len, model.prompts)) <= config.prompt_chars
 
 
 def candidate(index, normalized="a", diff="+x", **values):
@@ -282,6 +339,22 @@ def test_errors_are_sorted_into_temporary_and_final(server):
         with pytest.raises(ModelError) as error:
             model.ask("p")
         assert isinstance(error.value, ModelBusy) is busy, body
+
+
+def test_official_report_is_summarised():
+    from patchforge.score import read_report
+
+    entry = {"patch_successfully_applied": True, "resolved": False, "tests_status": {
+        "FAIL_TO_PASS": {"success": ["a"], "failure": ["b"]}, "PASS_TO_PASS": {"success": ["c"], "failure": []}}}
+    result = read_report(entry)
+    assert result["fail_to_pass"] == {"passed": 1, "total": 2, "failed": ["b"]}
+    assert result["pass_to_pass"]["total"] == 1 and not result["resolved"] and not result["infra_failure"]
+
+
+def test_engine_does_not_import_the_scorer_or_the_old_engines():
+    code = "import sys, patchforge.runner; print([m for m in sys.modules if m.startswith('patchforge.')])"
+    loaded = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    assert "patchforge.runner" in loaded and "score" not in loaded and "tasks" not in loaded
 
 
 class Fake:

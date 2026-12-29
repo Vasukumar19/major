@@ -44,7 +44,7 @@ class RepoSnapshot:
         return [p for p in self.files if is_test_file(p)]
 
     @classmethod
-    def from_dir(cls, root: str | Path) -> "RepoSnapshot":
+    def from_dir(cls, root: str | Path) -> RepoSnapshot:
         root = Path(root)
         if not root.is_dir():
             raise FileNotFoundError(f"Repository folder not found: {root}")
@@ -59,7 +59,7 @@ class RepoSnapshot:
         return cls(files)
 
     @classmethod
-    def from_git(cls, repo: str | Path, commit: str) -> "RepoSnapshot":
+    def from_git(cls, repo: str | Path, commit: str) -> RepoSnapshot:
         """Read a commit straight from git, without touching any checkout."""
         listing = subprocess.run(
             ["git", "-C", str(repo), "ls-tree", "-r", "-z", commit],

@@ -5,23 +5,27 @@ import json
 import subprocess
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+DATA = Path(__file__).resolve().parents[1] / "data"
 LITE = "SWE-bench/SWE-bench_Lite"
 
 
+def cohort() -> list[str]:
+    """The frozen 20 benchmark tasks used to compare versions."""
+    return (DATA / "cohort_20.txt").read_text("utf-8").split()
+
+
 def saved_rows() -> list[dict]:
-    """The benchmark records stored in this repository (9 of the 20 cohort tasks)."""
-    files = sorted((ROOT / "experiments/phase_c").glob("*/problem.json"))
-    return [json.loads(f.read_text("utf-8")) for f in files]
+    """Issue texts stored in this repository: 17 tasks, 9 of them in the cohort. No answers."""
+    return dataset_rows(DATA / "saved_tasks.jsonl")
 
 
-def dataset_rows(name: str = LITE) -> list[dict]:
+def dataset_rows(name: str | Path = LITE) -> list[dict]:
     """All records of a Hugging Face dataset, or of a local .jsonl file with the same fields."""
     if Path(name).is_file():
         return [json.loads(line) for line in Path(name).read_text("utf-8").splitlines() if line.strip()]
     from datasets import load_dataset
 
-    return [dict(row) for row in load_dataset(name, split="test")]
+    return [dict(row) for row in load_dataset(str(name), split="test")]
 
 
 def ensure_history(repo: str, cache: Path) -> Path:

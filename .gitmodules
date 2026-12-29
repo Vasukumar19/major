@@ -1,0 +1,24 @@
+[submodule "legacy/third_party/Agentless"]
+	path = legacy/third_party/Agentless
+	url = https://github.com/OpenAutoCoder/Agentless.git
+[submodule "legacy/third_party/OpenHands"]
+	path = legacy/third_party/OpenHands
+	url = https://github.com/OpenHands/OpenHands.git
+[submodule "legacy/third_party/RepoGraph"]
+	path = legacy/third_party/RepoGraph
+	url = https://github.com/ozyyshr/RepoGraph.git
+[submodule "legacy/third_party/SWE-bench"]
+	path = legacy/third_party/SWE-bench
+	url = https://github.com/SWE-bench/SWE-bench.git
+[submodule "legacy/third_party/aider"]
+	path = legacy/third_party/aider
+	url = https://github.com/Aider-AI/aider.git
+[submodule "legacy/third_party/dspy"]
+	path = legacy/third_party/dspy
+	url = https://github.com/stanfordnlp/dspy.git
+[submodule "legacy/third_party/mini-swe-agent"]
+	path = legacy/third_party/mini-swe-agent
+	url = https://github.com/SWE-agent/mini-swe-agent.git
+[submodule "legacy/third_party/moatless-tools"]
+	path = legacy/third_party/moatless-tools
+	url = https://github.com/yibaoable/moatless-tools.git
