@@ -363,7 +363,12 @@ def test_an_answer_that_is_all_thinking_counts_as_no_answer(server):
     with pytest.raises(ModelSlow, match="mandatory"):  # It stays in the team, thinking a little again.
         model.ask("p")
     assert model.ask("p").text == "ok"
-    assert [r["reasoning"] for r in server.requests] == [little, off, off, little]
+    server.replies.append((200, [event(finish="length")]))
+    with pytest.raises(ModelSlow, match="for thinking"):
+        model.ask("p")
+    server.replies.append((200, [event("ok"), event(finish="stop")]))
+    model.ask("p")
+    assert [r["reasoning"] for r in server.requests] == [little, off, off, little, little, little]
 
 
 def test_errors_are_sorted_into_temporary_and_final(server):
@@ -375,6 +380,7 @@ def test_errors_are_sorted_into_temporary_and_final(server):
         (503, "overloaded", True),
         (429, "limit: free-models-per-day", False),
         (401, "bad key", False),
+        (400, '[{"error": {"code": 400, "message": "Please pass a valid API key"}}]', False),
         (200, 'data: {"error": {"code": 502, "message": "upstream"}}\n', True),
         (200, 'data: {"error": {"code": 400, "message": "too long"}}\n', False),
         (200, "", True),
@@ -385,6 +391,8 @@ def test_errors_are_sorted_into_temporary_and_final(server):
         assert isinstance(error.value, ModelBusy) is busy, body
         if "m is busy" in body:
             assert str(error.value) == "x: HTTP 429: m is busy"
+        if "valid API key" in body:
+            assert str(error.value) == "x: HTTP 400: Please pass a valid API key"
 
 
 def test_official_report_is_summarised():
@@ -426,7 +434,7 @@ def test_team_drops_a_model_that_cannot_work_and_stops_asking_a_slow_one():
     waits = []
     bad, slow, good = Fake("bad", ModelError("401")), Fake("slow", *[ModelSlow("late")] * 9), Fake("good", *[ModelBusy("429")] * 3)
     assert ModelTeam([bad, slow, good], sleep=waits.append).ask("p").model == "good"
-    assert (bad.calls, slow.calls, len(waits)) == (1, 2, 3)
+    assert (bad.calls, slow.calls, len(waits)) == (1, 1, 3)
 
     waits.clear()
     with pytest.raises(ModelError, match="per-day"):
@@ -434,6 +442,18 @@ def test_team_drops_a_model_that_cannot_work_and_stops_asking_a_slow_one():
     with pytest.raises(ModelError, match="late"):
         ModelTeam([Fake("a", *[ModelSlow("late")] * 9)], sleep=waits.append).ask("p")
     assert waits == [10]
+
+
+def test_team_remembers_a_slow_model_and_asks_it_only_after_waiting():
+    waits = []
+    slow, quick = Fake("slow", ModelSlow("late")), Fake("quick", ModelBusy("429"))
+    team = ModelTeam([slow, quick], sleep=waits.append)
+    assert team.ask("p").model == "quick" and (slow.calls, waits) == (1, [10])
+    quick.errors = [ModelBusy("429")] * 2
+    assert team.ask("p", first=1).model == "quick" and (slow.calls, waits) == (1, [10, 10, 30])
+    waits.clear()
+    quick.errors = [ModelBusy("429")] * 9
+    assert team.ask("p").model == "slow" and waits == [10, 30, 60]
 
 
 def test_unknown_model_names_are_rejected():

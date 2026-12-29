@@ -74,6 +74,7 @@ class HostedModel:
         self.url = f"{base_url.rstrip('/')}/chat/completions"
         self.key = key
         self.options = options or {}
+        self.must_think = False
         self.start_s = start_s
         self.limit_s = limit_s
 
@@ -96,13 +97,13 @@ class HostedModel:
                     finish = choice.get("finish_reason") or finish
         except ModelError as exc:
             if self.options == _THINK_NOT and "easoning" in str(exc):
-                self.options = _THINK_LITTLE
+                self.options, self.must_think = _THINK_LITTLE, True
                 raise ModelSlow(str(exc)) from exc
             raise
         answer = Answer("".join(text), self.name, int(usage.get("prompt_tokens") or 0),
                         int(usage.get("completion_tokens") or 0), finish == "length")
         if answer.cut_off and not answer.text.strip():
-            if self.options == _THINK_LITTLE:
+            if self.options == _THINK_LITTLE and not self.must_think:
                 self.options = _THINK_NOT
             raise ModelSlow(f"{self.name}: used all {max_tokens} tokens for thinking and gave no answer")
         return answer
@@ -138,21 +139,32 @@ class OllamaModel:
 
 
 class ModelTeam:
-    """One or more models; when one is busy the next steps in, and waiting comes last."""
+    """One or more models; when one is busy the next steps in, and waiting comes last.
+
+    A slow answer can cost ten minutes. A model that was slow once is therefore
+    asked again only when waiting for the quicker ones did not help.
+    """
+
+    _PATIENCE = 3  # Waits before a slow model gets another chance.
 
     def __init__(self, models: list[Model], waits: tuple[float, ...] = (10, 30, 60, 120, 240),
                  sleep: Callable[[float], None] = time.sleep):
         self.models = list(models)
         self.waits = waits
         self.sleep = sleep
+        self.slow_ids: set[int] = set()  # Kept for the whole run.
 
     def ask(self, prompt: str, system: str = "", max_tokens: int = 2048, temperature: float = 0.0, first: int = 0) -> Answer:
         """``first`` picks who is asked first, so several patches come from several models."""
         slow: Counter[int] = Counter()
         problem = ModelError("No model is left to ask.")
-        for wait in (*self.waits, None):
-            turn = first % len(self.models) if self.models else 0
-            for model in self.models[turn:] + self.models[:turn]:
+        for waited, wait in enumerate((*self.waits, None)):
+            quick = [m for m in self.models if id(m) not in self.slow_ids]
+            turn = first % len(quick) if quick else 0
+            asked = quick[turn:] + quick[:turn]
+            if waited >= self._PATIENCE or not quick:
+                asked += [m for m in self.models if id(m) in self.slow_ids]
+            for model in asked:
                 if slow[id(model)] >= 2:  # Every slow call uses up quota.
                     continue
                 started = time.monotonic()
@@ -162,7 +174,9 @@ class ModelTeam:
                     return answer
                 except ModelBusy as exc:
                     problem = exc
-                    slow[id(model)] += isinstance(exc, ModelSlow)
+                    if isinstance(exc, ModelSlow):
+                        slow[id(model)] += 1
+                        self.slow_ids.add(id(model))
                     logger.info("%s", exc)
                 except ModelError as exc:
                     problem = exc
@@ -251,6 +265,8 @@ def _failure(name: str, detail: object, status: int = 0) -> ModelError:
     if isinstance(detail, str):
         with contextlib.suppress(ValueError):
             detail = json.loads(detail)
+    if isinstance(detail, list) and detail:  # Gemini wraps its errors in a list.
+        detail = detail[0]
     if isinstance(detail, dict):
         detail = detail.get("error", detail)
     reason = text

@@ -1,0 +1,161 @@
+{
+  "instance_id": "pytest-dev__pytest-5692",
+  "model": "openrouter:particle-ai/particle-1:free + openrouter:z-ai/glm-5.3:free + openrouter:prime-intellect/intellect-4:free + openrouter:recursive/flint-v1.1:free",
+  "config": {
+    "candidates": 5,
+    "files_considered": 8,
+    "files_used": 3,
+    "edit_retries": 1,
+    "test_files": 4,
+    "issue_test_tries": 2,
+    "second_attempts": 1,
+    "baseline_runs": 2,
+    "num_ctx": 65536,
+    "max_tokens": 16384,
+    "temperature": 0.8
+  },
+  "ranked_files": [
+    "src/_pytest/junitxml.py",
+    "src/_pytest/pytester.py",
+    "src/_pytest/terminal.py",
+    "src/_pytest/doctest.py",
+    "src/_pytest/reports.py",
+    "src/_pytest/config/__init__.py",
+    "src/_pytest/capture.py",
+    "src/_pytest/cacheprovider.py",
+    "src/_pytest/nodes.py",
+    "src/_pytest/main.py"
+  ],
+  "picked": [
+    "src/_pytest/junitxml.py::LogXML.finalize",
+    "src/_pytest/junitxml.py::LogXML.pytest_sessionstart",
+    "src/_pytest/junitxml.py::LogXML.__init__"
+  ],
+  "test_files": [
+    "testing/test_junitxml.py",
+    "testing/test_terminal.py",
+    "testing/test_pytester.py",
+    "testing/test_doctest.py"
+  ],
+  "issue_test": "import socket\nfrom xml.dom import minidom\n\n\ndef test_junitxml_testsuite_has_hostname_and_timestamp(testdir):\n    testdir.makepyfile(\n        \"\"\"\n        def test_ok():\n            pass\n        \"\"\"\n    )\n    resultpath = testdir.tmpdir.join(\"junit.xml\")\n    result = testdir.runpytest(\"--junitxml=%s\" % resultpath)\n    result.assert_outcomes(passed=1)\n\n    xmldoc = minidom.parse(str(resultpath))\n    testsuite = xmldoc.getElementsByTagName(\"testsuite\")[0]\n\n    assert testsuite.hasAttribute(\"hostname\")\n    assert testsuite.getAttribute(\"hostname\") == socket.gethostname()\n\n    assert testsuite.hasAttribute(\"timestamp\")\n    assert testsuite.getAttribute(\"timestamp\")\n",
+  "candidates": [
+    {
+      "index": 0,
+      "style": "minimal",
+      "files_shown": [
+        "src/_pytest/junitxml.py"
+      ],
+      "model": "openrouter:particle-ai/particle-1:free",
+      "diff": "diff --git a/src/_pytest/junitxml.py b/src/_pytest/junitxml.py\n--- a/src/_pytest/junitxml.py\n+++ b/src/_pytest/junitxml.py\n@@ -11,6 +11,7 @@\n import functools\n import os\n import re\n+import socket\n import sys\n import time\n \n@@ -666,6 +667,10 @@\n             skipped=self.stats[\"skipped\"],\n             tests=numtests,\n             time=\"%.3f\" % suite_time_delta,\n+            timestamp=time.strftime(\n+                \"%Y-%m-%dT%H:%M:%S\", time.localtime(self.suite_start_time)\n+            ),\n+            hostname=socket.gethostname(),\n         )\n         logfile.write(Junit.testsuites([suite_node]).unicode(indent=0))\n         logfile.close()\n",
+      "changed_files": [
+        "src/_pytest/junitxml.py"
+      ],
+      "error": "",
+      "broken_tests": [],
+      "fixes_issue": true,
+      "votes": 2,
+      "feedback": "",
+      "revises": null,
+      "replies": [
+        "The bug is that `LogXML.pytest_sessionfinish` builds the `<testsuite>` element without the `timestamp` and `hostname` attributes, so those standard JUnit fields are never emitted. The fix is to add them using the suite start time and the local hostname.\n\n### src/_pytest/junitxml.py\n<<<<<<< SEARCH\nimport functools\nimport os\nimport re\nimport sys\nimport time\n=======\nimport functools\nimport os\nimport re\nimport socket\nimport sys\nimport time\n>>>>>>> REPLACE\n\n### src/_pytest/junitxml.py\n<<<<<<< SEARCH\n        suite_node = Junit.testsuite(\n            self._get_global_properties_node(),\n            [x.to_xml() for x in self.node_reporters_ordered],\n            name=self.suite_name,\n            errors=self.stats[\"error\"],\n            failures=self.stats[\"failure\"],\n            skipped=self.stats[\"skipped\"],\n            tests=numtests,\n            time=\"%.3f\" % suite_time_delta,\n        )\n=======\n        suite_node = Junit.testsuite(\n            self._get_global_properties_node(),\n            [x.to_xml() for x in self.node_reporters_ordered],\n            name=self.suite_name,\n            errors=self.stats[\"error\"],\n            failures=self.stats[\"failure\"],\n            skipped=self.stats[\"skipped\"],\n            tests=numtests,\n            time=\"%.3f\" % suite_time_delta,\n            timestamp=time.strftime(\n                \"%Y-%m-%dT%H:%M:%S\", time.localtime(self.suite_start_time)\n            ),\n            hostname=socket.gethostname(),\n        )\n>>>>>>> REPLACE"
+      ]
+    },
+    {
+      "index": 1,
+      "style": "standard",
+      "files_shown": [
+        "src/_pytest/junitxml.py"
+      ],
+      "model": "openrouter:particle-ai/particle-1:free",
+      "diff": "diff --git a/src/_pytest/junitxml.py b/src/_pytest/junitxml.py\n--- a/src/_pytest/junitxml.py\n+++ b/src/_pytest/junitxml.py\n@@ -8,9 +8,11 @@\n Output conforms to https://github.com/jenkinsci/xunit-plugin/blob/master/\n src/main/resources/org/jenkinsci/plugins/xunit/types/model/xsd/junit-10.xsd\n \"\"\"\n+import datetime\n import functools\n import os\n import re\n+import socket\n import sys\n import time\n \n@@ -666,6 +668,8 @@\n             skipped=self.stats[\"skipped\"],\n             tests=numtests,\n             time=\"%.3f\" % suite_time_delta,\n+            timestamp=datetime.datetime.fromtimestamp(self.suite_start_time).isoformat(),\n+            hostname=socket.gethostname(),\n         )\n         logfile.write(Junit.testsuites([suite_node]).unicode(indent=0))\n         logfile.close()\n",
+      "changed_files": [
+        "src/_pytest/junitxml.py"
+      ],
+      "error": "",
+      "broken_tests": [],
+      "fixes_issue": true,
+      "votes": 1,
+      "feedback": "",
+      "revises": null,
+      "replies": [
+        "The `testsuite` element is created in `pytest_sessionfinish` without `hostname` and `timestamp` attributes, so those fields never appear in the generated XML. We need to add them there (using `socket.gethostname()` and the suite start time).\n\n### src/_pytest/junitxml.py\n<<<<<<< SEARCH\nimport functools\nimport os\nimport re\nimport sys\nimport time\n=======\nimport datetime\nimport functools\nimport os\nimport re\nimport socket\nimport sys\nimport time\n>>>>>>> REPLACE\n\n### src/_pytest/junitxml.py\n<<<<<<< SEARCH\n        suite_node = Junit.testsuite(\n            self._get_global_properties_node(),\n            [x.to_xml() for x in self.node_reporters_ordered],\n            name=self.suite_name,\n            errors=self.stats[\"error\"],\n            failures=self.stats[\"failure\"],\n            skipped=self.stats[\"skipped\"],\n            tests=numtests,\n            time=\"%.3f\" % suite_time_delta,\n        )\n=======\n        suite_node = Junit.testsuite(\n            self._get_global_properties_node(),\n            [x.to_xml() for x in self.node_reporters_ordered],\n            name=self.suite_name,\n            errors=self.stats[\"error\"],\n            failures=self.stats[\"failure\"],\n            skipped=self.stats[\"skipped\"],\n            tests=numtests,\n            time=\"%.3f\" % suite_time_delta,\n            timestamp=datetime.datetime.fromtimestamp(self.suite_start_time).isoformat(),\n            hostname=socket.gethostname(),\n        )\n>>>>>>> REPLACE"
+      ]
+    },
+    {
+      "index": 2,
+      "style": "thorough",
+      "files_shown": [
+        "src/_pytest/junitxml.py"
+      ],
+      "model": "openrouter:particle-ai/particle-1:free",
+      "diff": "diff --git a/src/_pytest/junitxml.py b/src/_pytest/junitxml.py\n--- a/src/_pytest/junitxml.py\n+++ b/src/_pytest/junitxml.py\n@@ -11,6 +11,7 @@\n import functools\n import os\n import re\n+import socket\n import sys\n import time\n \n@@ -666,6 +667,10 @@\n             skipped=self.stats[\"skipped\"],\n             tests=numtests,\n             time=\"%.3f\" % suite_time_delta,\n+            timestamp=time.strftime(\n+                \"%Y-%m-%dT%H:%M:%S\", time.localtime(self.suite_start_time)\n+            ),\n+            hostname=socket.gethostname(),\n         )\n         logfile.write(Junit.testsuites([suite_node]).unicode(indent=0))\n         logfile.close()\n",
+      "changed_files": [
+        "src/_pytest/junitxml.py"
+      ],
+      "error": "",
+      "broken_tests": [],
+      "fixes_issue": true,
+      "votes": 2,
+      "feedback": "",
+      "revises": null,
+      "replies": [
+        "The bug is that `pytest_sessionfinish` builds the `<testsuite>` element without the `timestamp` and `hostname` attributes, even though the start time is already recorded and the hostname is readily available.\n\n### src/_pytest/junitxml.py\n<<<<<<< SEARCH\nimport functools\nimport os\nimport re\nimport sys\nimport time\n=======\nimport functools\nimport os\nimport re\nimport socket\nimport sys\nimport time\n>>>>>>> REPLACE\n\n### src/_pytest/junitxml.py\n<<<<<<< SEARCH\n        suite_node = Junit.testsuite(\n            self._get_global_properties_node(),\n            [x.to_xml() for x in self.node_reporters_ordered],\n            name=self.suite_name,\n            errors=self.stats[\"error\"],\n            failures=self.stats[\"failure\"],\n            skipped=self.stats[\"skipped\"],\n            tests=numtests,\n            time=\"%.3f\" % suite_time_delta,\n        )\n=======\n        suite_node = Junit.testsuite(\n            self._get_global_properties_node(),\n            [x.to_xml() for x in self.node_reporters_ordered],\n            name=self.suite_name,\n            errors=self.stats[\"error\"],\n            failures=self.stats[\"failure\"],\n            skipped=self.stats[\"skipped\"],\n            tests=numtests,\n            time=\"%.3f\" % suite_time_delta,\n            timestamp=time.strftime(\n                \"%Y-%m-%dT%H:%M:%S\", time.localtime(self.suite_start_time)\n            ),\n            hostname=socket.gethostname(),\n        )\n>>>>>>> REPLACE"
+      ]
+    },
+    {
+      "index": 3,
+      "style": "minimal",
+      "files_shown": [
+        "src/_pytest/pytester.py",
+        "src/_pytest/junitxml.py"
+      ],
+      "model": "openrouter:recursive/flint-v1.1:free",
+      "diff": "diff --git a/src/_pytest/junitxml.py b/src/_pytest/junitxml.py\n--- a/src/_pytest/junitxml.py\n+++ b/src/_pytest/junitxml.py\n@@ -11,6 +11,7 @@\n import functools\n import os\n import re\n+import socket\n import sys\n import time\n \n@@ -666,6 +667,8 @@\n             skipped=self.stats[\"skipped\"],\n             tests=numtests,\n             time=\"%.3f\" % suite_time_delta,\n+            hostname=socket.gethostname(),\n+            timestamp=time.strftime(\"%Y-%m-%dT%H:%M:%S\"),\n         )\n         logfile.write(Junit.testsuites([suite_node]).unicode(indent=0))\n         logfile.close()\n",
+      "changed_files": [
+        "src/_pytest/junitxml.py"
+      ],
+      "error": "",
+      "broken_tests": [],
+      "fixes_issue": true,
+      "votes": 1,
+      "feedback": "",
+      "revises": null,
+      "replies": [
+        "### src/_pytest/junitxml.py\n<<<<<<< SEARCH\nimport os\nimport re\nimport sys\nimport time\n=======\nimport os\nimport re\nimport socket\nimport sys\nimport time\n>>>>>>> REPLACE\n### src/_pytest/junitxml.py\n<<<<<<< SEARCH\n            tests=numtests,\n            time=\"%.3f\" % suite_time_delta,\n        )\n=======\n            tests=numtests,\n            time=\"%.3f\" % suite_time_delta,\n            hostname=socket.gethostname(),\n            timestamp=time.strftime(\"%Y-%m-%dT%H:%M:%S\"),\n        )\n>>>>>>> REPLACE"
+      ]
+    },
+    {
+      "index": 4,
+      "style": "standard",
+      "files_shown": [
+        "src/_pytest/terminal.py",
+        "src/_pytest/junitxml.py"
+      ],
+      "model": "openrouter:recursive/flint-v1.1:free",
+      "diff": "diff --git a/src/_pytest/junitxml.py b/src/_pytest/junitxml.py\n--- a/src/_pytest/junitxml.py\n+++ b/src/_pytest/junitxml.py\n@@ -10,6 +10,7 @@\n \"\"\"\n import functools\n import os\n+import platform\n import re\n import sys\n import time\n@@ -666,6 +667,8 @@\n             skipped=self.stats[\"skipped\"],\n             tests=numtests,\n             time=\"%.3f\" % suite_time_delta,\n+            timestamp=time.strftime(\"%Y-%m-%dT%H:%M:%S\"),\n+            hostname=platform.node(),\n         )\n         logfile.write(Junit.testsuites([suite_node]).unicode(indent=0))\n         logfile.close()\n",
+      "changed_files": [
+        "src/_pytest/junitxml.py"
+      ],
+      "error": "",
+      "broken_tests": [],
+      "fixes_issue": true,
+      "votes": 1,
+      "feedback": "",
+      "revises": null,
+      "replies": [
+        "The testsuite XML node in `LogXML.pytest_sessionfinish` is built without the `hostname` and `timestamp` attributes, so they never appear in the generated JUnit XML. I'll add them to the `Junit.testsuite(...)` call and import `platform` for the hostname.\n\n### src/_pytest/junitxml.py\n<<<<<<< SEARCH\nimport functools\nimport os\nimport re\nimport sys\nimport time\n=======\nimport functools\nimport os\nimport platform\nimport re\nimport sys\nimport time\n>>>>>>> REPLACE\n\n### src/_pytest/junitxml.py\n<<<<<<< SEARCH\n            tests=numtests,\n            time=\"%.3f\" % suite_time_delta,\n        )\n=======\n            tests=numtests,\n            time=\"%.3f\" % suite_time_delta,\n            timestamp=time.strftime(\"%Y-%m-%dT%H:%M:%S\"),\n            hostname=platform.node(),\n        )\n>>>>>>> REPLACE"
+      ]
+    }
+  ],
+  "chosen": 0,
+  "confidence": "high",
+  "reason": "breaks no existing test; passes the test written from the issue; 2 candidates agree",
+  "patch": "diff --git a/src/_pytest/junitxml.py b/src/_pytest/junitxml.py\n--- a/src/_pytest/junitxml.py\n+++ b/src/_pytest/junitxml.py\n@@ -11,6 +11,7 @@\n import functools\n import os\n import re\n+import socket\n import sys\n import time\n \n@@ -666,6 +667,10 @@\n             skipped=self.stats[\"skipped\"],\n             tests=numtests,\n             time=\"%.3f\" % suite_time_delta,\n+            timestamp=time.strftime(\n+                \"%Y-%m-%dT%H:%M:%S\", time.localtime(self.suite_start_time)\n+            ),\n+            hostname=socket.gethostname(),\n         )\n         logfile.write(Junit.testsuites([suite_node]).unicode(indent=0))\n         logfile.close()\n",
+  "notes": [],
+  "model_calls": 7,
+  "input_tokens": 59489,
+  "output_tokens": 15871,
+  "seconds": 1477.2,
+  "complete": true,
+  "official": null
+}

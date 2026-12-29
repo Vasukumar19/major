@@ -7,9 +7,9 @@ It works with free hosted models, so you do not need a GPU or a local model.
 
 ## Status
 
-The engine is new. It has fixed one real SWE-bench task with a free model (see
-[Results](#results)), but it has **not** been run on the full 20-task cohort yet.
-There is no solve rate to quote until that is done.
+The engine is new. It has fixed one of the two real SWE-bench tasks it was tried
+on, using free models (see [Results](#results)), but it has **not** been run on
+the full 20-task cohort yet. There is no solve rate to quote until that is done.
 
 ## Try it
 
@@ -38,6 +38,7 @@ python scripts/run.py --model openrouter:MODEL:free --repo ../my_project --issue
 ```
 
 - Replace `MODEL` with a name from [openrouter.ai/models](https://openrouter.ai/models). Free models are often busy; give two or three names after `--model` and they cover for each other.
+- With a Google key, the name is `gemini:MODEL`, for example `gemini:gemini-3.5-flash-lite`. Models from both services can share a run.
 - `--no-tests` works without Docker, but the choice between patches is then much weaker.
 - The patch and everything that led to it are saved in `results/`.
 
@@ -60,15 +61,16 @@ official tests and official results never reach it. More in [docs/DESIGN.md](doc
 | Task | Result | Model | Calls | Time |
 |---|---|---|---|---|
 | psf__requests-2148 | **Fixed** | Particle-1 (free) | 8 | 17 min, mostly waiting for busy models |
+| pytest-dev__pytest-5692 | Not fixed: 1 of 2 target tests pass | Particle-1 and Flint 1.1 (free) | 7 | 25 min, 16 of them lost on a model that gave no answer |
 
-The patch was graded afterwards with the official test for this bug, in the
-official Docker image: it fails before the patch and passes after it, and no
-other test changed. The benchmark lists nine more target tests for this task, but they
-need the internet and could not be run. The full report is in
-[docs/runs/](docs/runs/psf__requests-2148.json).
+Both patches were graded afterwards with the official tests, in the official
+Docker images. Neither broke another test. The full reports are in
+[docs/runs/](docs/runs/).
 
-One task proves that the engine works, not how often. The same task with an
-earlier version and a weaker model (Flint 1.1) was not fixed.
+- **requests-2148:** the official test for this bug fails before the patch and passes after it. The benchmark lists nine more target tests for this task, but they need the internet and could not be run. An earlier version with a weaker model (Flint 1.1) did not fix this task.
+- **pytest-5692:** the chosen patch writes the time exactly like the example in the issue (`2019-04-22T10:32:27`), but the official test also wants fractions of a second. Another of the five patches has them and passes every official test. The issue does not say which is right, so the engine could not know.
+
+Two tasks show that the engine works, not how often.
 
 The older engines (V1 and V2) are kept in [`legacy/`](legacy/) for comparison.
 Their best saved result is 4 of 20, with help the benchmark does not allow. The

@@ -92,9 +92,15 @@ The first runs with free models exposed problems that scripted tests could not:
 | The strongest free models were usually busy ("rate-limited upstream") | Several models per run; waiting comes last |
 | Nemotron 3.5 Lightning spent 16,384 tokens (201 s) thinking and gave no answer | Little thinking is asked for, and it is switched off for a model that returned nothing. The same question then took 2 s, although this small model picked the wrong file |
 | Flint 1.1 tried to run shell commands, or rambled until it was cut off; 3 of its 5 patches were lost | The prompt says there are no tools; a cut-off answer is asked for again, edits only |
+| Flint 1.1 twice spent about 8 minutes thinking and gave no answer, and was asked again each time | A model that was slow once is asked again only after waiting for the quicker ones |
 | Candidates that saw only an unrelated file were wasted in both runs | Every candidate also sees a file that was picked or ranked first |
 
-One thing no engine can fix: these models know popular projects. In one answer
+In pytest-5692 one of the five patches passes every official test, but the engine
+chose another. Both do what the issue asks; the official test checks a detail the
+issue never mentions. No rule was added for this: choosing with knowledge of the
+official tests is what made the old scores worthless.
+
+Another thing no engine can fix: these models know popular projects. In one answer
 Flint tried to recall the real fix from memory. Results on SWE-bench are
 therefore partly memory, for this project and for everyone else's.
 
