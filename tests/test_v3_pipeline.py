@@ -1,11 +1,12 @@
 """V3: checking, choosing, model calls and the whole pipeline with a scripted model."""
 import json
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 
-from patchforge.models.provider import Generation, ModelProvider
 from patchforge.v3.checks import (
     CheckError,
     DockerTestRunner,
@@ -16,10 +17,14 @@ from patchforge.v3.checks import (
 )
 from patchforge.v3.choose import Candidate, choose
 from patchforge.v3.models import (
+    Answer,
+    HostedModel,
+    ModelBusy,
     ModelError,
-    OllamaChatProvider,
-    RetryingProvider,
-    build_provider,
+    ModelSlow,
+    ModelTeam,
+    OllamaModel,
+    build_models,
 )
 from patchforge.v3.runner import RepairTask, V3Config, V3Report, V3Runner
 from patchforge.v3.snapshot import RepoSnapshot
@@ -36,18 +41,18 @@ def patch(search, replace):
     return f"### cart.py\n<<<<<<< SEARCH\n{search}\n=======\n{replace}\n>>>>>>> REPLACE"
 
 
-class ScriptedModel(ModelProvider):
+class ScriptedModel:
     """Answers each kind of prompt from its own list; the last answer repeats."""
 
     def __init__(self, picks=("cart.py::discount",), tests=(ISSUE_TEST,), patches=(patch(OLD, GOOD),)):
         self.answers = {"pick": list(picks), "test": list(tests), "patch": list(patches)}
         self.prompts = []
 
-    def generate_one(self, prompt, system="", max_tokens=2048, temperature=0.0):
+    def ask(self, prompt, system="", max_tokens=2048, temperature=0.0, first=0):
         self.prompts.append(prompt)
         kind = "pick" if "List 1 to 5" in prompt else "test" if "Write a pytest file" in prompt else "patch"
         queue = self.answers[kind]
-        return Generation(text=queue.pop(0) if len(queue) > 1 else queue[0], model="scripted")
+        return Answer(queue.pop(0) if len(queue) > 1 else queue[0], "scripted")
 
 
 @pytest.fixture
@@ -112,8 +117,8 @@ def test_missing_docker_still_yields_a_patch(repo):
 
 
 def test_model_outage_is_reported(repo, tmp_path):
-    class Down(ModelProvider):
-        def generate_one(self, *args, **kwargs):
+    class Down:
+        def ask(self, *args, **kwargs):
             raise ModelError("HTTP 401")
 
     report = V3Runner(Down(), "down").run(RepairTask("toy", ISSUE), RepoSnapshot.from_dir(repo))
@@ -123,10 +128,10 @@ def test_model_outage_is_reported(repo, tmp_path):
 
 def test_a_limit_in_the_middle_keeps_the_patches_already_written(repo, tmp_path):
     class Limited(ScriptedModel):
-        def generate_one(self, *args, **kwargs):
+        def ask(self, *args, **kwargs):
             if len(self.prompts) == 3:  # One pick, one issue test, one patch.
                 raise ModelError("HTTP 429: daily limit")
-            return super().generate_one(*args, **kwargs)
+            return super().ask(*args, **kwargs)
 
     report = run(repo, Limited())
     assert report.confidence == "high" and len(report.candidates) == 1 and not report.complete
@@ -196,51 +201,123 @@ def test_image_name():
     assert DockerTestRunner.image_for("pytest-dev__pytest-5692") == "swebench/sweb.eval.x86_64.pytest-dev_1776_pytest-5692:latest"
 
 
-def test_ollama_receives_the_context_size():
-    seen = {}
+@pytest.fixture
+def server():
+    """A local model service; each request takes the next (status, pieces) reply. A number is a pause."""
+    replies, requests = [], []
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            seen["path"] = self.path
-            seen.update(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-            body = json.dumps({"message": {"content": "hi"}, "prompt_eval_count": 7, "eval_count": 2}).encode()
-            self.send_response(200)
+            requests.append({"path": self.path, **json.loads(self.rfile.read(int(self.headers["Content-Length"])))})
+            status, pieces = replies.pop(0)
+            self.send_response(status)
             self.end_headers()
-            self.wfile.write(body)
+            for piece in pieces:
+                if isinstance(piece, (int, float)):
+                    time.sleep(piece)
+                    continue
+                try:
+                    self.wfile.write(piece.encode())
+                    self.wfile.flush()
+                except OSError:  # The client gave up, as it should.
+                    return
 
         def log_message(self, *args):
             pass
 
-    server = HTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        reply = OllamaChatProvider("m", 8192, f"127.0.0.1:{server.server_port}").generate_one("p", max_tokens=5)
-    finally:
-        server.shutdown()
-        server.server_close()
-    assert (reply.text, reply.input_tokens, reply.output_tokens) == ("hi", 7, 2)
-    assert seen["path"] == "/api/chat" and seen["options"] == {"num_ctx": 8192, "num_predict": 5, "temperature": 0.0}
+    http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    yield SimpleNamespace(url=f"http://127.0.0.1:{http.server_port}", replies=replies, requests=requests)
+    http.shutdown()
+    http.server_close()
 
 
-def test_retry_waits_for_rate_limits_only():
-    class Flaky(ModelProvider):
-        def __init__(self, errors):
-            self.errors = errors
+def event(content="", **more):
+    choice = {"index": 0, "delta": {"content": content}, "finish_reason": more.pop("finish", None)}
+    return f"data: {json.dumps({'choices': [choice], **more})}\n\n"
 
-        def generate_one(self, *args, **kwargs):
-            if self.errors:
-                raise RuntimeError(self.errors.pop(0))
-            return Generation(text="ok", model="m")
 
+def test_ollama_receives_the_context_size(server):
+    server.replies.append((200, [
+        json.dumps({"message": {"content": "h"}}) + "\n",
+        json.dumps({"message": {"content": "i"}, "done_reason": "length", "prompt_eval_count": 7, "eval_count": 2}) + "\n",
+    ]))
+    answer = OllamaModel("local", "m", 8192, server.url.removeprefix("http://")).ask("p", max_tokens=5)
+    assert answer == Answer("hi", "local", 7, 2, cut_off=True)
+    sent = server.requests[0]
+    assert sent["path"] == "/api/chat" and sent["options"] == {"num_ctx": 8192, "num_predict": 5, "temperature": 0.0}
+
+
+def test_hosted_answer_is_put_together_from_the_stream(server):
+    usage = {"prompt_tokens": 9, "completion_tokens": 3}
+    server.replies.append((200, [": keep-alive\n\n", event("fi"), event("xed"), event(finish="stop", usage=usage), "data: [DONE]\n\n"]))
+    answer = HostedModel("x", "m", server.url, "k").ask("caf\udce9", system="s")
+    assert answer == Answer("fixed", "x", 9, 3)
+    assert server.requests[0]["path"] == "/chat/completions"
+    assert [m["content"] for m in server.requests[0]["messages"]] == ["s", "caf?"]
+
+
+def test_a_stuck_model_is_given_up_on(server):
+    model = HostedModel("x", "m", server.url, "k", limit_s=0.3)
+    server.replies.append((200, [": keep-alive\n\n", 0.1] * 10))  # Alive but never answering.
+    with pytest.raises(ModelSlow, match="no complete answer"):
+        model.ask("p")
+    server.replies.append((200, [1]))  # Nothing at all.
+    with pytest.raises(ModelSlow):
+        model.ask("p")
+
+
+def test_errors_are_sorted_into_temporary_and_final(server):
+    model = HostedModel("x", "m", server.url, "k")
+    for status, body, busy in [
+        (429, "rate-limited upstream", True),
+        (503, "overloaded", True),
+        (429, "limit: free-models-per-day", False),
+        (401, "bad key", False),
+        (200, 'data: {"error": {"code": 502, "message": "upstream"}}\n', True),
+        (200, 'data: {"error": {"code": 400, "message": "too long"}}\n', False),
+        (200, "", True),
+    ]:
+        server.replies.append((status, [body]))
+        with pytest.raises(ModelError) as error:
+            model.ask("p")
+        assert isinstance(error.value, ModelBusy) is busy, body
+
+
+class Fake:
+    def __init__(self, name, *errors):
+        self.name, self.errors, self.calls = name, list(errors), 0
+
+    def ask(self, *args):
+        self.calls += 1
+        if self.errors:
+            raise self.errors.pop(0)
+        return Answer("ok", self.name)
+
+
+def test_team_uses_another_model_before_it_waits():
     waits = []
-    provider = RetryingProvider(Flaky(["HTTP 429: busy", "Gemini HTTP 503: busy"]), sleep=waits.append)
-    assert provider.generate_one("p").text == "ok" and waits == [5, 15]
-    with pytest.raises(ModelError):
-        RetryingProvider(Flaky(["HTTP 401: bad key"]), sleep=waits.append).generate_one("p")
-    assert len(waits) == 2
+    a, b = Fake("a", ModelBusy("429"), ModelBusy("429")), Fake("b", ModelBusy("503"))
+    team = ModelTeam([a, b], sleep=waits.append)
+    assert team.ask("p").model == "b" and waits == [10]  # Both busy once; then b was free first.
+    assert [team.ask("p", first=n).model for n in range(3)] == ["a", "b", "a"]
+
+
+def test_team_drops_a_model_that_cannot_work_and_stops_asking_a_slow_one():
+    waits = []
+    bad, slow, good = Fake("bad", ModelError("401")), Fake("slow", *[ModelSlow("late")] * 9), Fake("good", *[ModelBusy("429")] * 3)
+    assert ModelTeam([bad, slow, good], sleep=waits.append).ask("p").model == "good"
+    assert (bad.calls, slow.calls, len(waits)) == (1, 2, 3)
+
+    waits.clear()
+    with pytest.raises(ModelError, match="per-day"):
+        ModelTeam([Fake("a", ModelError("free-models-per-day"))], sleep=waits.append).ask("p")
+    with pytest.raises(ModelError, match="late"):
+        ModelTeam([Fake("a", *[ModelSlow("late")] * 9)], sleep=waits.append).ask("p")
+    assert waits == [10]
 
 
 def test_unknown_model_names_are_rejected():
     for name in ("qwen", "ollama:", "nope:model"):
         with pytest.raises(ValueError):
-            build_provider(name, 8192)
+            build_models([name], 8192)

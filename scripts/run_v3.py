@@ -3,6 +3,9 @@
     # One benchmark task with a free hosted model (needs OPENROUTER_API_KEY and Docker):
     python scripts/run_v3.py --model openrouter:MODEL:free --instance psf__requests-2148
 
+    # Several free models, so that one busy service does not stop the run:
+    python scripts/run_v3.py --model openrouter:MODEL_A:free openrouter:MODEL_B:free --instance psf__requests-2148
+
     # The frozen 20-task cohort, then the official score for each final patch.
     # If a daily limit stops it, run the same command again to continue:
     python scripts/run_v3.py --model ollama:qwen2.5-coder:14b --cohort --score --resume
@@ -13,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import subprocess
 import sys
 from dataclasses import asdict
@@ -23,9 +27,8 @@ sys.path.insert(0, str(ROOT))
 
 from dotenv import load_dotenv  # noqa: E402
 
-from patchforge.models.provider import OpenRouterError  # noqa: E402
 from patchforge.v3.checks import DockerTestRunner, LocalTestRunner, TestRunner  # noqa: E402
-from patchforge.v3.models import build_provider, default_limits  # noqa: E402
+from patchforge.v3.models import build_models, default_limits  # noqa: E402
 from patchforge.v3.runner import RepairTask, V3Config, V3Report, V3Runner  # noqa: E402
 from patchforge.v3.snapshot import RepoSnapshot  # noqa: E402
 from patchforge.v3.tasks import LITE, dataset_rows, ensure_history, saved_rows  # noqa: E402
@@ -35,7 +38,8 @@ COHORT = ROOT / "experiments/cohort_20.txt"
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--model", required=True, help="service:model, e.g. ollama:qwen2.5-coder:14b")
+    parser.add_argument("--model", nargs="+", required=True, metavar="SERVICE:MODEL",
+                        help="e.g. ollama:qwen2.5-coder:14b; several models share the work and cover for each other")
     what = parser.add_mutually_exclusive_group(required=True)
     what.add_argument("--instance", nargs="+", help="SWE-bench task ids")
     what.add_argument("--cohort", action="store_true", help="the frozen 20 tasks")
@@ -61,16 +65,19 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--score only works for benchmark tasks")
 
     load_dotenv()
+    logging.basicConfig(level=logging.WARNING, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
+    logging.getLogger("patchforge.v3").setLevel(logging.INFO)
     num_ctx, max_tokens = default_limits(args.model)
     config = V3Config(candidates=args.candidates, num_ctx=args.num_ctx or num_ctx, max_tokens=args.max_tokens or max_tokens)
     if config.num_ctx < 2 * config.max_tokens:
         parser.error(f"--num-ctx must be at least twice --max-tokens ({config.max_tokens})")
-    provider = build_provider(args.model, config.num_ctx)
+    models = build_models(args.model, config.num_ctx)
+    model_name = " + ".join(args.model)
 
     if args.repo:
         tests = LocalTestRunner(args.repo, allow_host_execution=True) if args.run_tests_here and not args.no_tests else None
         task = RepairTask(args.repo.resolve().name, args.issue.read_text("utf-8"))
-        report = V3Runner(provider, args.model, tests, config).run(task, RepoSnapshot.from_dir(args.repo))
+        report = V3Runner(models, model_name, tests, config).run(task, RepoSnapshot.from_dir(args.repo))
         _show(report, report.save(args.out))
         return 0 if report.patch else 1
 
@@ -79,11 +86,11 @@ def main(argv: list[str] | None = None) -> int:
     reports = []
     for instance_id in wanted:
         report = V3Report.load(args.out, instance_id) if args.resume else None
-        if report is None or not (report.complete and report.model == args.model and report.config == asdict(config)):
+        if report is None or not (report.complete and report.model == model_name and report.config == asdict(config)):
             task = RepairTask.from_row(rows[instance_id])
             image_tests: TestRunner | None = None if args.no_tests else DockerTestRunner(DockerTestRunner.image_for(instance_id))
             snapshot = RepoSnapshot.from_git(ensure_history(task.repo, ROOT / "repos/history"), task.base_commit)
-            report = V3Runner(provider, args.model, image_tests, config).run(task, snapshot)
+            report = V3Runner(models, model_name, image_tests, config).run(task, snapshot)
         path = report.save(args.out)  # Saved before scoring: the patch can no longer change.
         if args.score and report.patch and (report.official or {"infra_failure": True})["infra_failure"]:
             report.official = _official_score(report, args.dataset)
@@ -144,5 +151,5 @@ def _show(report: V3Report, path: Path) -> None:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (ValueError, FileNotFoundError, OpenRouterError, subprocess.CalledProcessError) as exc:
+    except (ValueError, FileNotFoundError, subprocess.CalledProcessError) as exc:
         raise SystemExit(f"Error: {exc}") from exc

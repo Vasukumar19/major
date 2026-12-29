@@ -10,6 +10,7 @@ class Candidate:
     index: int
     style: str
     files_shown: list[str]
+    model: str = ""  # Who wrote it.
     diff: str = ""
     changed_files: list[str] = field(default_factory=list)
     changes: dict[str, str] = field(default_factory=dict)  # Path -> new text.

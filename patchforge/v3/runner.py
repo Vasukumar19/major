@@ -7,19 +7,20 @@ an official result; scoring is a separate step after a report is saved.
 from __future__ import annotations
 
 import json
+import logging
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-
-from patchforge.models.provider import ModelProvider
 
 from . import prompts
 from .checks import CheckError, TestRun, TestRunner
 from .choose import Candidate, choose
 from .edits import apply_edits, normalized, parse_edits, unified_diff
 from .finder import CodeUnit, Finder
-from .models import ModelError
+from .models import Answer, Model, ModelError
 from .snapshot import RepoSnapshot
+
+logger = logging.getLogger(__name__)
 
 _CHARS_PER_TOKEN = 3  # Low on purpose for code, so prompts stay inside the model's context.
 _PROMPT_OVERHEAD = 2500  # Instructions around the issue and the code.
@@ -93,8 +94,8 @@ class V3Report:
 
 
 class V3Runner:
-    def __init__(self, provider: ModelProvider, model_name: str, tests: TestRunner | None = None, config: V3Config | None = None):
-        self.provider = provider
+    def __init__(self, model: Model, model_name: str, tests: TestRunner | None = None, config: V3Config | None = None):
+        self.model = model
         self.model_name = model_name
         self.tests = tests
         self.config = config or V3Config()
@@ -120,6 +121,7 @@ class V3Runner:
             report.notes.append("Stopped: the repository has no Python source files.")
             return True
         report.ranked_files = ranked[:10]
+        logger.info("%s: choosing functions in %s", task.instance_id, ", ".join(ranked[:3]))
         picks = self._pick(issue, finder, ranked[: cfg.files_considered], report)
         report.picked = [u.id for u in picks]
         targets = list(dict.fromkeys([u.path for u in picks] + ranked[: cfg.files_used]))
@@ -131,7 +133,9 @@ class V3Runner:
             report.notes.append("No test runner: patches are only checked for applying cleanly.")
         else:
             try:
+                logger.info("running existing tests on the original code")
                 baseline = self._baseline(tests, report)
+                logger.info("writing a test for the issue")
                 issue_test = self._issue_test(tests, issue, snapshot, report)
             except CheckError as exc:
                 report.notes.append(f"Tests could not be run: {exc}")
@@ -142,6 +146,7 @@ class V3Runner:
         plan = self._plan(picks, ranked)
         try:
             for style, shown in plan:
+                logger.info("writing candidate %d of %d (%s)", len(candidates) + 1, len(plan), style)
                 candidates.append(self._write(len(candidates), style, shown, issue, finder, picks, report))
         except ModelError as exc:  # Typically a daily limit: still use what was written.
             report.notes.append(f"Only {len(candidates)} of {len(plan)} candidates were written. {exc}")
@@ -153,18 +158,18 @@ class V3Runner:
             report.chosen, report.patch = best.index, best.diff
         return len(candidates) == len(plan)
 
-    def _ask(self, prompt: str, report: V3Report, temperature: float = 0.0) -> str:
-        reply = self.provider.generate_one(
-            prompt, system=prompts.SYSTEM, max_tokens=self.config.max_tokens, temperature=temperature
-        )
+    def _ask(self, prompt: str, report: V3Report, temperature: float = 0.0, first: int = 0) -> Answer:
+        answer = self.model.ask(prompt, prompts.SYSTEM, self.config.max_tokens, temperature, first)
         report.model_calls += 1
-        report.input_tokens += reply.input_tokens
-        report.output_tokens += reply.output_tokens
-        return reply.text
+        report.input_tokens += answer.input_tokens
+        report.output_tokens += answer.output_tokens
+        if answer.cut_off:
+            report.notes.append(f"An answer from {answer.model} was cut off at {self.config.max_tokens} tokens.")
+        return answer
 
     def _pick(self, issue: str, finder: Finder, paths: list[str], report: V3Report) -> list[CodeUnit]:
         budget = self.config.prompt_chars - len(issue) - _PROMPT_OVERHEAD
-        reply = self._ask(prompts.pick_prompt(issue, finder, paths, budget), report)
+        reply = self._ask(prompts.pick_prompt(issue, finder, paths, budget), report).text
         picks = prompts.parse_picks(reply, finder, paths)[:5]
         if not picks:
             report.notes.append("The model named no existing function; using keyword matches instead.")
@@ -195,7 +200,9 @@ class V3Runner:
 
         prompt = prompt_with(room)
         for _ in range(self.config.edit_retries + 1):
-            reply = self._ask(prompt, report, temperature)
+            answer = self._ask(prompt, report, temperature, first=index)
+            reply = answer.text
+            candidate.model = answer.model
             candidate.replies.append(reply)
             edits, errors = parse_edits(reply, shown[0] if len(shown) == 1 else "")
             if not errors:
@@ -232,7 +239,7 @@ class V3Runner:
         example = "\n".join(snapshot.files.get(neighbour, "").split("\n")[:50])[:2500]
         for attempt in range(self.config.issue_test_tries):
             reply = self._ask(prompts.reproduce_prompt(issue, path, example), report,
-                              0.0 if attempt == 0 else self.config.temperature)
+                              0.0 if attempt == 0 else self.config.temperature, first=attempt).text
             code = prompts.parse_code_block(reply)
             if "def test" not in code:
                 continue
@@ -250,6 +257,7 @@ class V3Runner:
             if same := done.get(candidate.normalized):
                 candidate.broken_tests, candidate.fixes_issue = same.broken_tests, same.fixes_issue
                 continue
+            logger.info("testing candidate %d", candidate.index + 1)
             try:
                 if baseline is not None:
                     after = tests.run(candidate.changes, report.test_files)
