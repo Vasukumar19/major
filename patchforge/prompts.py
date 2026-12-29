@@ -1,4 +1,4 @@
-"""Prompts and reply parsing for the model calls: pick, reproduce, write, revise."""
+"""Prompts and reply parsing for the model calls: pick, reproduce, write, revise, judge."""
 from __future__ import annotations
 
 import re
@@ -242,6 +242,31 @@ It is not good enough yet. {clip(problem, limit * 3 // 5)}
 First explain in one or two sentences what is still wrong. Then write the complete fix again, as edits to the code before any change.
 
 {_EDIT_FORMAT}"""
+
+
+def judge_prompt(issue: str, diffs: list[str], budget: int) -> str:
+    """Ask for the best of several patches. ``budget`` caps the characters used by all of them."""
+    share = budget // len(diffs)
+    patches = "\n\n".join(f"Patch {n}:\n```diff\n{clip(diff, share)}\n```" for n, diff in enumerate(diffs, 1))
+    return f"""A user reported this issue:
+
+<issue>
+{issue}
+</issue>
+
+Several patches were written for it. They do equally well on the tests that could be run:
+
+{patches}
+
+Which patch is the best complete fix? Judge by what the issue asks for: the cause of the bug, the behaviour, output or message it wants, and cases that a user would run into next. A patch that only hides the problem is worse than one that solves it.
+Compare the patches in at most five sentences. Then write the number of the best one on the last line, in this form:
+BEST: 1"""
+
+
+def parse_verdict(reply: str) -> int:
+    """The number of the preferred patch, or 0."""
+    numbers = re.findall(r"BEST:[\s*]*(\d+)", reply)
+    return int(numbers[-1]) if numbers else 0
 
 
 def reproduce_prompt(issue: str, context: str, test_path: str, example: str) -> str:

@@ -155,7 +155,12 @@ class Runner:
             self._check(tests, candidates, baseline, issue_test, report)
             if finished:
                 finished = self._improve(tests, candidates, baseline, issue_test, issue, finder, picks, report)
-        best, report.confidence, report.reason = choose(candidates)
+        try:
+            best, report.confidence, report.reason = choose(candidates, lambda equal: self._judge(issue, equal, report))
+        except ModelError as exc:
+            report.notes.append(f"Equally good patches could not be compared. {exc}")
+            best, report.confidence, report.reason = choose(candidates)
+            finished = False
         report.candidates = [c.to_dict() for c in candidates]
         if best:
             report.chosen, report.patch = best.index, best.diff
@@ -200,6 +205,13 @@ class Runner:
                 return False
             self._check(tests, candidates, baseline, issue_test, report)
         return True
+
+    def _judge(self, issue: str, equal: list[Candidate], report: Report) -> Candidate | None:
+        """Ask which of several patches with the same test results does best what the issue asks."""
+        logger.info("%s: comparing %d patches", report.instance_id, len(equal))
+        reply = self._ask(prompts.judge_prompt(issue, [c.diff for c in equal], self._room(issue)), report).text
+        number = prompts.parse_verdict(reply)
+        return equal[number - 1] if 1 <= number <= len(equal) else None
 
     def _ask(self, prompt: str, report: Report, temperature: float = 0.0, first: int = 0) -> Answer:
         answer = self.model.ask(prompt, prompts.SYSTEM, self.config.max_tokens, temperature, first)

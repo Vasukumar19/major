@@ -32,6 +32,7 @@ from patchforge.models import (
     OllamaModel,
     build_models,
 )
+from patchforge.prompts import parse_verdict
 from patchforge.runner import Config, RepairTask, Report, Runner
 from patchforge.snapshot import RepoSnapshot
 
@@ -53,13 +54,14 @@ GOOD_PATCH = patch(OLD, GOOD)
 class ScriptedModel:
     """Answers each kind of prompt from its own list; the last answer repeats."""
 
-    def __init__(self, picks=("cart.py::discount",), tests=(ISSUE_TEST,), patches=(GOOD_PATCH,)):
-        self.answers = {"pick": list(picks), "test": list(tests), "patch": list(patches)}
+    def __init__(self, picks=("cart.py::discount",), tests=(ISSUE_TEST,), patches=(GOOD_PATCH,), verdicts=("BEST: 1",)):
+        self.answers = {"pick": list(picks), "test": list(tests), "patch": list(patches), "judge": list(verdicts)}
         self.prompts = []
 
     def ask(self, prompt, system="", max_tokens=2048, temperature=0.0, first=0):
         self.prompts.append(prompt)
-        kind = "pick" if "List 1 to 5" in prompt else "test" if "Write a pytest file" in prompt else "patch"
+        kind = ("pick" if "List 1 to 5" in prompt else "test" if "Write a pytest file" in prompt
+                else "judge" if "Which patch is the best" in prompt else "patch")
         queue = self.answers[kind]
         return Answer(queue.pop(0) if len(queue) > 1 else queue[0], "scripted")
 
@@ -296,6 +298,24 @@ def test_a_stopped_run_goes_on_without_asking_the_same_again(repo, tmp_path):
     assert all(f.suffix == ".json" for f in (tmp_path / "answers").iterdir())
 
 
+def test_equally_good_patches_are_compared_by_a_model(repo):
+    other = patch(OLD, "    return price - price * percent / 100")
+    model = ScriptedModel(patches=[GOOD_PATCH, GOOD_PATCH, other], verdicts=["Patch 2 reads better.\nBEST: 2"])
+    report = run(repo, model)
+    assert report.complete and report.chosen == 2 and "price - price" in report.patch
+    question = model.prompts[-1]
+    assert ISSUE in question and question.count("```diff") == 2  # Equal patches are shown once.
+
+    class Limited(ScriptedModel):
+        def ask(self, prompt, *args):
+            if "Which patch is the best" in prompt:
+                raise ModelError("daily limit")
+            return super().ask(prompt, *args)
+
+    report = run(repo, Limited(patches=[GOOD_PATCH, GOOD_PATCH, other]))
+    assert not report.complete and report.chosen == 0 and "daily limit" in report.notes[-1]
+
+
 def candidate(index, normalized="a", diff="+x", **values):
     return Candidate(index, "minimal", ["a.py"], diff=diff, normalized=normalized, **values)
 
@@ -320,6 +340,26 @@ def test_tests_that_demand_the_old_behaviour_do_not_count():
     assert choose([lazy, fixes[0]])[0] is lazy  # One patch alone proves nothing about the test.
     same = [candidate(n, "b", broken_tests=["old"], fixes_issue=True) for n in (1, 2)]
     assert choose([lazy, *same])[0] is lazy  # Nor does the same patch twice.
+
+
+def test_a_judge_decides_only_between_different_patches_with_equal_tests():
+    asked = []
+
+    def last(equal):
+        asked.append([c.index for c in equal])
+        return equal[-1]
+
+    twice = [candidate(0, "a"), candidate(1, "a"), candidate(2, "b")]
+    best, _, reason = choose(twice, last)
+    assert best.index == 2 and asked == [[0, 2]] and "preferred it to 1 other" in reason
+    assert choose(twice, lambda equal: None)[0].index == 0  # Without a verdict the votes count.
+    assert choose([candidate(0, "a", broken_tests=["t"]), candidate(1, "b", broken_tests=[])], last)[0].index == 1
+    assert choose(twice[:2], last)[0].index == 0 and len(asked) == 1
+
+
+@pytest.mark.parametrize(("reply", "number"), [("Patch 2 is best.\nBEST: 2", 2), ("**BEST: 1**\nno,\nBEST: **3**", 3), ("Patch 2", 0)])
+def test_the_verdict_is_read_from_the_last_line(reply, number):
+    assert parse_verdict(reply) == number
 
 
 def test_only_the_summary_counts_as_results():

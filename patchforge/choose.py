@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 
 
@@ -34,12 +35,14 @@ class Candidate:
         return data
 
 
-def choose(candidates: list[Candidate]) -> tuple[Candidate | None, str, str]:
+def choose(candidates: list[Candidate],
+           judge: Callable[[list[Candidate]], Candidate | None] | None = None) -> tuple[Candidate | None, str, str]:
     """Return (best, confidence, reason).
 
     Fewest broken tests comes first. The issue-derived test then narrows the
     choice but never rejects every patch, because the model that wrote it may
-    have misread the issue. Agreement between candidates, then size, decide the rest.
+    have misread the issue. If different patches are still equal, ``judge`` compares
+    them; without its verdict agreement between candidates, then size, decide.
 
     Some tests demand the very behaviour the issue complains about, so the right
     fix breaks them. Tests that every one of several different patches breaks while
@@ -69,8 +72,13 @@ def choose(candidates: list[Candidate]) -> tuple[Candidate | None, str, str]:
     if fixing := [c for c in pool if c.fixes_issue]:
         pool = fixing
         reasons.append("passes the test written from the issue")
-    best = min(pool, key=lambda c: (-c.votes, _size(c.diff), c.index))
-    if best.votes > 1:
+    pool.sort(key=lambda c: (-c.votes, _size(c.diff), c.index))
+    different = [c for i, c in enumerate(pool) if c.normalized not in {other.normalized for other in pool[:i]}]
+    best = pool[0]
+    if judge and len(different) > 1 and (verdict := judge(different)):
+        best = verdict
+        reasons.append(f"a model preferred it to {len(different) - 1} other patches that do equally well")
+    elif best.votes > 1:
         reasons.append(f"{best.votes} candidates agree")
 
     clean = best.broken_tests is not None and not broken(best)
