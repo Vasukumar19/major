@@ -74,7 +74,7 @@ def choose(candidates: list[Candidate]) -> tuple[Candidate | None, str, str]:
         reasons.append(f"{best.votes} candidates agree")
 
     clean = best.broken_tests is not None and not broken(best)
-    confidence = "high" if clean and best.fixes_issue else "medium" if clean else "low"
+    confidence = "low" if not clean else "high" if best.fixes_issue and not outdated else "medium"
     return best, confidence, "; ".join(reasons) or "only checked that it applies; no tests were run"
 
 

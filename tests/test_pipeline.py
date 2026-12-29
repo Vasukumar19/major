@@ -293,7 +293,7 @@ def test_tests_that_demand_the_old_behaviour_do_not_count():
     lazy = candidate(0, "a", broken_tests=[], fixes_issue=False)
     fixes = [candidate(1, "b", broken_tests=["old"], fixes_issue=True), candidate(2, "c", broken_tests=["old", "x"], fixes_issue=True)]
     best, confidence, reason = choose([lazy, *fixes])
-    assert best is fixes[0] and confidence == "high" and "1 tests not counted" in reason
+    assert best is fixes[0] and confidence == "medium" and "1 tests not counted" in reason
     assert choose([lazy, fixes[0]])[0] is lazy  # One patch alone proves nothing about the test.
     same = [candidate(n, "b", broken_tests=["old"], fixes_issue=True) for n in (1, 2)]
     assert choose([lazy, *same])[0] is lazy  # Nor does the same patch twice.
