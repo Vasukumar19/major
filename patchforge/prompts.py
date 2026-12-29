@@ -194,8 +194,9 @@ Relevant code:
 
 {context}
 
-First explain in one or two sentences what causes the bug. Then fix it.
+First explain in one or two sentences what causes the bug and what the issue wants to happen instead. Then fix it.
 {STYLES[style]}
+Cover everything the issue asks for. If it suggests an output, a message or a name, follow that.
 If the code to change is in a file that is not shown, answer only with the path of that file. You will then get it.
 
 {_EDIT_FORMAT}"""
