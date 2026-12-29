@@ -1,8 +1,10 @@
-"""Find the files and functions an issue is about, using keyword search (BM25).
+"""Find the files and functions an issue is about.
 
-Scores depend only on how well the code matches the issue text. Popularity,
-churn and call-graph size are deliberately not used: they made V1 favour busy
-files over relevant ones (see docs/HISTORY.md).
+Four clues are added up: words of the whole file (BM25), words of its best
+functions, names from the issue that the file defines, and the last file the
+issue mentions. All compare the code with the issue text. Popularity, churn and
+call-graph size are deliberately not used: they made V1 favour busy files over
+relevant ones (see docs/HISTORY.md).
 """
 from __future__ import annotations
 
@@ -10,7 +12,7 @@ import ast
 import math
 import re
 import warnings
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from functools import cached_property
 
@@ -20,6 +22,16 @@ _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _PART = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+")
 _K1, _B = 1.2, 0.75
 _PATH_REPEAT = 3  # A word in the path counts as three mentions in the file.
+
+# Chosen on 143 SWE-bench Lite tasks and confirmed on 137 others, all outside the cohort.
+_WHOLE_FILE, _BEST_FUNCTIONS, _DEFINES, _LAST_NAMED = 0.75, 0.5, 0.25, 0.35
+_FUNCTIONS_PER_FILE = 3
+
+_FILE_NAME = re.compile(r"[\w./\\-]{1,200}\.py\b")
+# Names in backticks, before "(", after ".", or written like code: snake_case, camelCase.
+_CODE_NAME = re.compile(
+    r"`([^`\n]+)`|([A-Za-z_]\w*)\s*\(|\.([A-Za-z_]\w*)|\b([A-Za-z]+_\w+|_\w+|[a-z]+[A-Z]\w*|[A-Z]\w*[a-z]\w*[A-Z]\w*)\b"
+)
 
 
 def tokenize(text: str) -> list[str]:
@@ -37,9 +49,10 @@ def bm25(query: list[str], documents: list[list[str]]) -> list[float]:
     """Okapi BM25 score of every document for the query's distinct terms."""
     if not documents:
         return []
-    counts = [Counter(doc) for doc in documents]
-    average = sum(map(len, documents)) / len(documents) or 1.0
     terms = sorted(set(query))
+    wanted = set(terms)
+    counts = [Counter(filter(wanted.__contains__, doc)) for doc in documents]
+    average = sum(map(len, documents)) / len(documents) or 1.0
     scores = [0.0] * len(documents)
     for term in terms:
         df = sum(1 for c in counts if term in c)
@@ -138,7 +151,58 @@ class Finder:
 
     def rank_files(self, issue: str) -> list[Ranked]:
         """All source files, best match first."""
-        return self._rank(*self._source_docs, issue)
+        paths, docs = self._source_docs
+        totals = [0.0] * len(paths)
+        for weight, scores in (
+            (_WHOLE_FILE, bm25(tokenize(issue), docs)),
+            (_BEST_FUNCTIONS, self._best_functions(issue, paths)),
+            (_DEFINES, self._defined_names(issue, paths)),
+            (_LAST_NAMED, self._last_named(issue, paths)),
+        ):
+            best = max(scores, default=0.0) or 1.0
+            totals = [total + weight * score / best for total, score in zip(totals, scores)]
+        ranked = [Ranked(path, round(total, 4)) for path, total in zip(paths, totals)]
+        return sorted(ranked, key=lambda r: (-r.score, r.path))
+
+    def _best_functions(self, issue: str, paths: list[str]) -> list[float]:
+        """Sum of each file's best function scores, so one relevant function in a long file still counts."""
+        owners, docs = [], []
+        for index, path in enumerate(paths):
+            lines = self.snapshot.files[path].split("\n")
+            for unit in self.units(path):
+                owners.append(index)
+                docs.append(tokenize(unit.name) + tokenize("\n".join(lines[unit.start - 1 : unit.end])))
+        by_file: dict[int, list[float]] = defaultdict(list)
+        for owner, score in zip(owners, bm25(tokenize(issue), docs)):
+            by_file[owner].append(score)
+        return [sum(sorted(by_file[index], reverse=True)[:_FUNCTIONS_PER_FILE]) for index in range(len(paths))]
+
+    def _defined_names(self, issue: str, paths: list[str]) -> list[float]:
+        """Points for defining a function or class the issue names. Rare names count more."""
+        definers: dict[str, set[int]] = defaultdict(set)
+        for index, path in enumerate(paths):
+            for unit in self.units(path):
+                definers[unit.name.rsplit(".", 1)[-1]].add(index)
+        names = {name for match in _CODE_NAME.finditer(issue) for group in match.groups() if group
+                 for name in _WORD.findall(group) if len(name) > 2}
+        scores = [0.0] * len(paths)
+        for name in sorted(names & definers.keys()):
+            for index in definers[name]:
+                scores[index] += math.log(1 + len(paths) / len(definers[name])) / len(definers[name])
+        return scores
+
+    @staticmethod
+    def _last_named(issue: str, paths: list[str]) -> list[float]:
+        """The last file the issue mentions; in a traceback that is where the error came up."""
+        for mention in reversed(_FILE_NAME.findall(issue)):
+            parts = mention.replace("\\", "/").strip("./").split("/")
+            for start in range(len(parts)):  # The installed path differs from the repository's at the front.
+                tail = "/" + "/".join(parts[start:])
+                hits = [f"/{path}".endswith(tail) for path in paths]
+                if any(hits):
+                    share = sum(hits) if start == len(parts) - 1 else 1  # A bare file name can fit several files.
+                    return [hit / share for hit in hits]
+        return [0.0] * len(paths)
 
     def units(self, path: str) -> list[CodeUnit]:
         if path not in self._units:

@@ -42,6 +42,33 @@ def test_finder_ranks_matching_source_and_ignores_tests_and_setup():
     assert ranked == ["shop/cart.py", "shop/mail.py"]
 
 
+def test_each_clue_lifts_the_right_file():
+    filler = "\n".join(f"def helper_{i}(value):\n    return value + {i}\n" for i in range(40))
+    files = {
+        "lib/loader.py": filler + "\ndef parse_header(text):\n    return text.strip()\n",
+        "lib/notes.py": "# parse_header parse_header header text strip wrong\nHEADER = 1\n",
+        "lib/core/query.py": "def run(value):\n    return value\n",
+        "lib/query.py": "def run(value):\n    return value\n",
+        "lib/zebra.py": "def stripe():\n    return 1\n",
+    }
+    finder = Finder(RepoSnapshot(files))
+
+    def first(issue):
+        return finder.rank_files(issue)[0].path
+
+    assert first("`parse_header` gives the wrong text") == "lib/loader.py"  # Defines it; notes.py only mentions it.
+    trace = 'File "/usr/lib/python3/site-packages/lib/zebra.py", line 1\nFile "/usr/lib/python3/site-packages/{}", line 2, in run'
+    assert first(trace.format("lib/core/query.py")) == "lib/core/query.py"
+    assert first(trace.format("lib/query.py")) == "lib/query.py"
+    assert first("C:\\python\\lib\\core\\query.py fails") == "lib/core/query.py"
+
+
+def test_an_empty_or_unrelated_issue_still_ranks_every_file():
+    for issue in ("", "???", "nothing.py here"):
+        assert len(Finder(RepoSnapshot(FILES)).rank_files(issue)) == len(RepoSnapshot(FILES).source_paths)
+    assert Finder(RepoSnapshot({})).rank_files("cart") == []
+
+
 def test_test_files_named_after_the_target_come_first():
     finder = Finder(RepoSnapshot(FILES))
     assert finder.rank_tests("discount", ["shop/mail.py"])[0] == "tests/test_mail.py"
