@@ -93,7 +93,7 @@ function, and it ranks functions and takes the files from that list.
 | Prepare | Related tests run twice on the original code; only tests that pass both times count. The model writes a test from the issue and the code. It is kept only if it fails on the original code, and not with an error that existing tests show there too; otherwise the model is told why and tries once more | `checks.py`, `evidence.py`, `runner.py` |
 | Write | 5 candidates with different goals and files, as SEARCH/REPLACE edits, written at the same time by different models. A failed edit is explained and retried once; a model that names a file it was not shown gets that file | `prompts.py`, `edits.py` |
 | Check | Each candidate runs in a fresh container with no network. Tests that seem broken run again alone, because some fail at random | `checks.py`, `evidence.py` |
-| Review | Only if every candidate fails the test for the issue: the model sees how the best one fails and decides whether the test is wrong. A corrected test must fail on the original code too, and all candidates run against it | `runner.py` |
+| Review | Only if every candidate fails the test for the issue: the model sees how the best one fails and decides whether the test is wrong. A corrected test must fail on the original code too, with one more try if it does not, and all candidates run against it | `runner.py` |
 | Improve | If the best candidate still fails a test, the model sees the patch and the test output and writes one more candidate. It competes with the others | `runner.py` |
 | Choose | Fewest broken tests, then passes the issue test. If tests cannot tell, a model compares the patches with the issue; without its verdict most votes, then smallest | `choose.py`, `prompts.py` |
 | Score | Optional official harness run, after the patch is saved. If it fails, the benchmark's own fix is run the same way; when that fails too, the computer is at fault and the task is reported as not scored | `score.py`, used only by `scripts/run.py` |
@@ -157,6 +157,8 @@ The first runs with free models exposed problems that scripted tests could not:
 | In pylint-6506 every patch "broke" the same two old tests, because these tests demand the crash the issue is about. The real fix breaks tests that pass before it in 3 of 11 tasks looked at | Tests that several different patches break while passing the issue test do not count. One such patch alone is compared with the others by a model |
 | In pylint-6506 two of the six patches removed the crash but left out the usage text the issue asks for | The prompt says to cover everything the issue asks for |
 | The test written from the issue was wrong in 3 of the first 5 tasks: twice it crashed on its own mistake, once it demanded an unrelated detail. All patches seemed to fail | Its tests count one by one, and a model reviews the test when every patch fails it |
+| In 2 of 12 tasks this test only failed because it lacked an import | A standard module is imported without asking the model. A test with other unknown names goes back to it |
+| In pylint a helper named `lint_module_test.py` was taken for a test file. The model saw it as an example, and its own test was stored next to it | Only files with a test function count as test files |
 | The error a model should learn from was cut off behind printed output and warnings | Only errors are shown |
 
 Two tasks were lost on a detail the issue never mentions. In pytest-5692 the official
