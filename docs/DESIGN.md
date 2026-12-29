@@ -60,29 +60,37 @@ The engine receives a `RepairTask`: id, issue text, repository and commit. It ha
 no field for hints, official test names, the test patch or the reference fix.
 
 `confidence` in a report is `high` (breaks nothing, passes the issue test),
-`medium` (breaks nothing) or `low`. It is the engine's own opinion, not an official result.
+`medium` (breaks nothing, or only tests that seem to demand the old behaviour) or
+`low`. It is the engine's own opinion, not an official result.
 
 ## Running it without a local model
 
-One task uses about 7 to 15 model calls. OpenRouter's free models allow
-[20 requests a minute and 50 a day, or 1,000 a day after buying $10 of credits](https://openrouter.ai/pricing).
-Google's free limits are per model, so several Gemini models together go further.
-A model whose daily limit is reached is not asked again; when none is left, the
-task stays unfinished. `--resume` continues where the last run stopped:
+One task uses about 7 to 15 model calls, and free services allow few:
+
+- OpenRouter's free models allow
+  [20 requests a minute and 50 a day, or 1,000 a day after buying $10 of credits](https://openrouter.ai/pricing).
+- Google's free tier allowed 20 requests a day for each Gemini model on 29 December 2026.
+  Its error message says so. Several models together go further.
+- On both services, a refused call ("high demand", "rate-limited") counts as well.
+
+So calls are the scarce thing, not time, and the engine is careful with them:
+
+- Every model gets one question at a time. The next question goes to another free model.
+- A model that fails is left alone for 30 seconds, then 60, then 120, up to an hour,
+  and always at least three times as long as the failed call took.
+- Every answer is saved in `answers/`, next to the reports. When the daily limit is
+  reached, run the same command again the next day: `--resume` keeps finished tasks,
+  and a task that was stopped in the middle goes on with its saved answers.
 
 ```bash
 python scripts/run.py --model gemini:MODEL_A gemini:MODEL_B openrouter:MODEL_C:free --cohort --score --resume --at-once 3
 ```
 
-Free models are often busy, and some accept a request and then go quiet. Answers
-are therefore streamed, and a model that does not start within two minutes or
-finish within ten is given up on. The next model steps in. The one that failed is
-left alone for 20 seconds, then 40, then 80, and at least three times as long as
-the failed call took. All questions of a run share this knowledge, also when
-`--at-once` works on several tasks side by side.
+Some models accept a request and then go quiet. Answers are therefore streamed, and a
+model that does not start within two minutes or finish within ten is given up on.
 
-Each model starts some of the candidates, so the patches come from different
-models. Reports record who wrote what.
+Each model starts some of the candidates, so the patches come from different models.
+Reports record who wrote what.
 
 Use the same list of models for the whole cohort; results from different lists
 cannot be mixed. Some free services may train on what you send. That is fine for
@@ -94,7 +102,9 @@ The first runs with free models exposed problems that scripted tests could not:
 
 | What happened | What changed |
 |---|---|
-| The strongest free models were usually busy ("rate-limited upstream", "high demand") | Several models per run; waiting comes last, and a busy model is asked less and less often |
+| The strongest free models were usually busy ("rate-limited upstream", "high demand"), and refused calls used up the daily limit | Several models per run; waiting comes last, and a busy model is asked less and less often |
+| Five questions went to the same silent model at once and cost 5 of its 20 calls | One question at a time per model |
+| A model was dropped for the day although Google had only sent the question on to another, used-up model | A model that reports a daily limit is tried again later; the run stops when all of them report one |
 | Nemotron 3.5 Lightning spent 16,384 tokens (201 s) thinking and gave no answer | Little thinking is asked for, and it is switched off for a model that returned nothing. The same question then took 2 s, although this small model picked the wrong file |
 | Flint 1.1 tried to run shell commands, or rambled until it was cut off; 3 of its 5 patches were lost | The prompt says there are no tools; a cut-off answer is asked for again, edits only |
 | Flint 1.1 twice spent about 8 minutes thinking and gave no answer, and was asked again each time | A model rests three times as long as the failed call took |
@@ -102,11 +112,15 @@ The first runs with free models exposed problems that scripted tests could not:
 | In pytest-6116 Gemini 4 Hydrogen answered that the right file, `main.py`, was not in its view | It now gets the file it names, once, and may then write the patch |
 | In pytest-6116 one test file could not be loaded (a package is missing in the image), and pytest then ran no test at all | The other test files still run |
 | The official solutions of 6 `requests` tasks "failed" on a computer without internet | A failed score is checked against the benchmark's own fix before it counts |
+| In pylint-6506 every patch "broke" the same two old tests, because these tests demand the crash the issue is about. The real fix breaks such tests in 2 of 12 tasks looked at | Tests that several different patches break while passing the issue test do not count |
+| In pylint-6506 the patches removed the crash, but not one printed the usage line the issue asks for | The prompt says to cover everything the issue asks for |
 
-In pytest-5692 one of the five patches passes every official test, but the engine
-chose another. Both do what the issue asks; the official test checks a detail the
-issue never mentions. No rule was added for this: choosing with knowledge of the
-official tests is what made the old scores worthless.
+Two tasks were lost on a detail the issue never mentions. In pytest-5692 the official
+test wants fractions of a second in a time; one of the five patches has them, but the
+engine chose another. In pylint-6506 the chosen patch prints the usage text to the
+normal output, and the official test wants it on the error output. No rule was added
+for this: choosing with knowledge of the official tests is what made the old scores
+worthless.
 
 Another thing no engine can fix: these models know popular projects. In one answer
 Flint tried to recall the real fix from memory. For pytest-6116 a Gemini model chose
