@@ -114,7 +114,25 @@ def test_every_candidate_sees_a_likely_file():
     runner = Runner(ScriptedModel(), "scripted")
     pick = CodeUnit("b.py", "f", 1, 2, "def f():")
     shown = [files for _, files in runner._plan([pick], ["a.py", "b.py", "c.py", "d.py"])]
-    assert shown == [["b.py"], ["a.py"], ["b.py"], ["b.py"], ["c.py", "b.py"]]
+    assert shown == [["b.py"], ["a.py", "b.py"], ["b.py"], ["b.py"], ["c.py", "b.py"]]
+
+
+def test_a_model_gets_the_file_it_asks_for(repo):
+    (repo / "shop.py").write_text("def total(prices):\n    return sum(prices)\n")
+    model = ScriptedModel(picks=["shop.py::total"], patches=["The bug is in `cart.py`, which is not shown.", patch("no such line", "x"), GOOD_PATCH])
+    report = run(repo, model, tests=False, candidates=1)
+    first, second, third = [p for p in model.prompts if "SEARCH" in p]
+    assert "### cart.py" not in first.split("Answer with one or more edits")[0] and "### cart.py" in second
+    assert "could not be applied" not in second and "could not be applied" in third  # Asking does not use up the retry.
+    assert report.patch and report.candidates[0]["files_shown"] == ["cart.py", "shop.py"]
+
+
+def test_one_broken_test_file_does_not_stop_the_others(repo):
+    (repo / "test_broken.py").write_text("import no_such_module\n\ndef test_x():\n    pass\n")
+    tests = LocalTestRunner(repo, allow_host_execution=True)
+    both = tests.run({}, ["test_broken.py", "test_cart.py"])
+    assert "test_cart.py::test_label" in both.passed and not both.all_passed
+    assert not tests.run({}, ["test_broken.py"]).tests_ran  # A test that cannot load shows nothing.
 
 
 def test_a_cut_off_answer_is_asked_for_again_without_explanation(repo):

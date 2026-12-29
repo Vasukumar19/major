@@ -223,12 +223,12 @@ class Runner:
     def _plan(self, picks: list[CodeUnit], ranked: list[str]) -> list[tuple[str, list[str]]]:
         """Decide what each candidate looks at.
 
-        Some see the files the model picked. The others also see the best keyword
-        matches, so one wrong pick cannot sink every candidate.
+        Some see the files the model picked. The others see its first pick and one of
+        the best keyword matches, so one wrong pick cannot sink every candidate.
         """
         picked = list(dict.fromkeys(u.path for u in picks))[: self.config.files_used]
-        others = [list(dict.fromkeys([path, picked[0]])) for path in ranked[1 : self.config.files_used]]
-        views = [picked, ranked[:1], picked, *others]
+        others = [list(dict.fromkeys([path, picked[0]])) for path in ranked[: self.config.files_used]]
+        views = [picked, others[0], picked, *others[1:]]
         styles = list(prompts.STYLES)
         return [(styles[i % len(styles)], views[i % len(views)]) for i in range(self.config.candidates)]
 
@@ -238,7 +238,10 @@ class Runner:
 
     def _write(self, candidate: Candidate, issue: str, finder: Finder, picks: list[CodeUnit], report: Report,
                failed: Candidate | None = None) -> Candidate:
-        """Fill in a patch; ``failed`` is an earlier one to improve on."""
+        """Fill in a patch; ``failed`` is an earlier one to improve on.
+
+        A model that names another file instead of fixing one gets that file, once.
+        """
         shown = candidate.files_shown
         files = {p: finder.snapshot.files[p] for p in shown}
         room = self._room(issue)
@@ -252,7 +255,9 @@ class Runner:
             return prompts.revise_prompt(issue, context, failed.diff, failed.feedback, limit)
 
         prompt = prompt_with(room)
-        for _ in range(self.config.edit_retries + 1):
+        tries, may_ask = self.config.edit_retries + 1, True
+        while tries:
+            tries -= 1
             answer = self._ask(prompt, report, temperature, first=candidate.index)
             reply = answer.text
             candidate.model = answer.model
@@ -271,6 +276,14 @@ class Runner:
             if answer.cut_off:
                 errors = [prompts.TOO_LONG]
             candidate.error = "\n".join(errors)
+            named = prompts.parse_paths("\n".join(e.path for e in edits) or reply, finder.snapshot.source_paths)
+            wanted = [p for p in named if p not in shown][:2]
+            if wanted and may_ask and not answer.cut_off:
+                tries, may_ask = tries + 1, False
+                shown = candidate.files_shown = [*wanted, *shown]
+                files = {p: finder.snapshot.files[p] for p in shown}
+                prompt = prompt_with(room)
+                continue
             shorter = prompt_with(max(2000, room - prompts.FIX_EDIT_CHARS))
             prompt = prompts.fix_edit_prompt(shorter, reply, errors)
         return candidate

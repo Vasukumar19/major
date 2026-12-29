@@ -6,7 +6,7 @@ import re
 from .finder import CodeUnit, Finder
 
 SYSTEM = """You are an experienced Python engineer fixing a bug in an existing library.
-You have no tools: you cannot run commands or open files. Everything you need is in the message.
+You have no tools: you cannot run commands or open files. Work only with what the message shows.
 Decide quickly and answer in the format asked for."""
 
 # Different goals give more varied patches than sampling one prompt repeatedly.
@@ -119,6 +119,17 @@ def parse_picks(reply: str, finder: Finder, ranked: list[str], issue: str) -> li
     return picks
 
 
+def parse_paths(text: str, known: list[str]) -> list[str]:
+    """The ``known`` files that a text names. A shortened path counts when only one file ends with it."""
+    found: dict[str, None] = {}
+    for name in re.findall(r"[\w./\\-]+\.py\b", text):
+        name = name.replace("\\", "/").removeprefix("./")
+        matches = [name] if name in known else [p for p in known if p.endswith("/" + name)]
+        if len(matches) == 1:
+            found[matches[0]] = None
+    return list(found)
+
+
 def code_context(finder: Finder, issue: str, paths: list[str], picks: list[CodeUnit], budget: int) -> str:
     """Verbatim code of the given files: whole when it fits, otherwise the parts that matter."""
     share = budget // max(1, len(paths))
@@ -185,6 +196,7 @@ Relevant code:
 
 First explain in one or two sentences what causes the bug. Then fix it.
 {STYLES[style]}
+If the code to change is in a file that is not shown, answer only with the path of that file. You will then get it.
 
 {_EDIT_FORMAT}"""
 

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-_PYTEST = ["-m", "pytest", "-q", "-rA", "--tb=short", "-p", "no:cacheprovider"]
+_PYTEST = ["-m", "pytest", "-q", "-rA", "--tb=short", "-p", "no:cacheprovider", "--continue-on-collection-errors"]
 
 
 class CheckError(RuntimeError):
