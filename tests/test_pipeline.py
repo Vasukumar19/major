@@ -371,6 +371,17 @@ def test_an_answer_that_is_all_thinking_counts_as_no_answer(server):
     assert [r["reasoning"] for r in server.requests] == [little, off, off, little, little, little]
 
 
+def test_thinking_written_into_the_answer_is_removed(server):
+    server.replies += [
+        (200, [event("<thought>maybe\n<<<<<<< SEARCH"), event("</thought>\nok <think>"), event(finish="stop")]),
+        (200, [event("<think>still going"), event(finish="length")]),
+    ]
+    model = HostedModel("x", "m", server.url, "k")
+    assert model.ask("p").text == "ok <think>"
+    with pytest.raises(ModelSlow, match="for thinking"):
+        model.ask("p")
+
+
 def test_errors_are_sorted_into_temporary_and_final(server):
     model = HostedModel("x", "m", server.url, "k")
     for status, body, busy in [

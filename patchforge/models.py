@@ -100,7 +100,7 @@ class HostedModel:
                 self.options, self.must_think = _THINK_LITTLE, True
                 raise ModelSlow(str(exc)) from exc
             raise
-        answer = Answer("".join(text), self.name, int(usage.get("prompt_tokens") or 0),
+        answer = Answer(_without_thoughts("".join(text)), self.name, int(usage.get("prompt_tokens") or 0),
                         int(usage.get("completion_tokens") or 0), finish == "length")
         if answer.cut_off and not answer.text.strip():
             if self.options == _THINK_LITTLE and not self.must_think:
@@ -134,7 +134,7 @@ class OllamaModel:
         text, last = [], {}
         for last in _stream(self.name, self.url, body, {}, self.limit_s, self.limit_s):
             text.append((last.get("message") or {}).get("content") or "")
-        return Answer("".join(text), self.name, int(last.get("prompt_eval_count") or 0),
+        return Answer(_without_thoughts("".join(text)), self.name, int(last.get("prompt_eval_count") or 0),
                       int(last.get("eval_count") or 0), last.get("done_reason") == "length")
 
 
@@ -224,6 +224,11 @@ def _messages(system: str, prompt: str) -> list[dict]:
     # Old source files can hold undecodable bytes; services reject those.
     prompt = prompt.encode("utf-8", "replace").decode("utf-8")
     return [{"role": "system", "content": system}] * bool(system) + [{"role": "user", "content": prompt}]
+
+
+def _without_thoughts(text: str) -> str:
+    """Some open models put their thinking into the answer. Edits drafted there must not count."""
+    return re.sub(r"\A\s*<(think|thinking|thought)>.*?(</\1>\s*|\Z)", "", text, flags=re.S)
 
 
 def _stream(name: str, url: str, body: dict, headers: dict, start_s: float, limit_s: float) -> Iterator[dict]:
