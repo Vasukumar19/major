@@ -146,11 +146,15 @@ def _rows(wanted: list[str], dataset: str) -> dict[str, dict]:
 
 
 def _engine_version() -> str:
-    """The commit of this code, with a mark if files were changed since."""
-    def git(*command: str) -> str:
-        return subprocess.run(["git", "-C", str(ROOT), *command], capture_output=True, text=True).stdout.strip()
+    """The last commit that changed the engine, with a mark if files were changed since.
 
-    return git("rev-parse", "--short", "HEAD") + (" with changes" if git("status", "--porcelain", "patchforge", "scripts") else "")
+    Commits of results or documents in the middle of a long run do not change it.
+    """
+    def git(*command: str) -> str:
+        code = ["--", "patchforge", "scripts"]
+        return subprocess.run(["git", "-C", str(ROOT), *command, *code], capture_output=True, text=True).stdout.strip()
+
+    return git("log", "-1", "--format=%h") + (" with changes" if git("status", "--porcelain") else "")
 
 
 def _outcome(report: Report) -> str:

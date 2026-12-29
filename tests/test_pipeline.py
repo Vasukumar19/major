@@ -438,11 +438,32 @@ def test_the_verdict_is_read_from_the_last_line(reply, number):
     assert parse_verdict(reply) == number
 
 
-def test_results_table_tells_unscored_from_unsolved():
+@pytest.fixture
+def script():
+    """scripts/run.py as a module."""
     spec = importlib.util.spec_from_file_location("run_script", Path(__file__).parents[1] / "scripts/run.py")
-    script = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
+
+def test_only_the_code_changes_the_engine_version(script, tmp_path, monkeypatch):
+    def commit(name: str) -> str:
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text(name)
+        for command in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", name]):
+            subprocess.run(["git", "-C", str(tmp_path), *command], check=True)
+        return script._engine_version()
+
+    monkeypatch.setattr(script, "ROOT", tmp_path)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    first = commit("patchforge/a.py")
+    assert len(first) >= 7 and commit("docs/result.json") == first != commit("scripts/run.py")
+    (tmp_path / "patchforge/a.py").write_text("changed")
+    assert script._engine_version().endswith(" with changes")
+
+
+def test_results_table_tells_unscored_from_unsolved(script):
     def report(name, complete=True, **official):
         groups = {"fail_to_pass": {"passed": 1, "total": 2}, "pass_to_pass": None}
         return Report(name, "m", {}, patch="+x", complete=complete, engine="abc", official={**groups, **official} if official else None)
