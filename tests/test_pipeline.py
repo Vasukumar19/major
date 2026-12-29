@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from patchforge.answers import SavedAnswers
 from patchforge.checks import (
     CheckError,
     DockerTestRunner,
@@ -19,7 +20,6 @@ from patchforge.checks import (
     _tar,
     parse_run,
 )
-from patchforge.answers import SavedAnswers
 from patchforge.choose import Candidate, choose
 from patchforge.finder import CodeUnit
 from patchforge.models import (
