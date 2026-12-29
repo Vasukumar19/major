@@ -39,7 +39,7 @@ class ModelBusy(ModelError):
 
 
 class ModelSlow(ModelBusy):
-    """The answer did not arrive in time."""
+    """No usable answer arrived within the time or length limit."""
 
 
 @dataclass(frozen=True)
@@ -58,12 +58,17 @@ class Model(Protocol):
 class HostedModel:
     """Any service with an OpenAI-compatible chat endpoint."""
 
-    def __init__(self, name: str, model: str, base_url: str, key: str, start_s: float = 120, limit_s: float = 600):
-        """The answer must begin within ``start_s`` and be complete within ``limit_s`` seconds."""
+    def __init__(self, name: str, model: str, base_url: str, key: str, start_s: float = 120, limit_s: float = 600,
+                 options: dict | None = None):
+        """The answer must begin within ``start_s`` and be complete within ``limit_s`` seconds.
+
+        ``options`` are extra settings that only this service understands.
+        """
         self.name = name
         self.model = model
         self.url = f"{base_url.rstrip('/')}/chat/completions"
         self.key = key
+        self.options = options or {}
         self.start_s = start_s
         self.limit_s = limit_s
 
@@ -75,6 +80,7 @@ class HostedModel:
             "temperature": temperature,
             "stream": True,
             "stream_options": {"include_usage": True},
+            **self.options,
         }
         text, usage, finish = [], {}, ""
         for part in _stream(self.name, self.url, body, {"Authorization": f"Bearer {self.key}"}, self.start_s, self.limit_s):
@@ -82,8 +88,11 @@ class HostedModel:
             for choice in part.get("choices") or []:
                 text.append((choice.get("delta") or {}).get("content") or "")
                 finish = choice.get("finish_reason") or finish
-        return Answer("".join(text), self.name, int(usage.get("prompt_tokens") or 0),
-                      int(usage.get("completion_tokens") or 0), finish == "length")
+        answer = Answer("".join(text), self.name, int(usage.get("prompt_tokens") or 0),
+                        int(usage.get("completion_tokens") or 0), finish == "length")
+        if answer.cut_off and not answer.text.strip():
+            raise ModelSlow(f"{self.name}: used all {max_tokens} tokens for thinking and gave no answer")
+        return answer
 
 
 class OllamaModel:
@@ -159,7 +168,7 @@ def default_limits(names: list[str]) -> tuple[int, int]:
     A local model must fit in graphics memory. Hosted models have room to spare,
     and many spend part of the answer limit on hidden reasoning.
     """
-    return (8192, 2048) if any(n.startswith("ollama:") for n in names) else (32768, 8192)
+    return (8192, 2048) if any(n.startswith("ollama:") for n in names) else (65536, 16384)
 
 
 def build_models(names: list[str], num_ctx: int) -> ModelTeam:
@@ -181,7 +190,9 @@ def _build(name: str, num_ctx: int) -> Model:
     key = os.getenv(variable, "")
     if not key and url.startswith("https://"):
         raise ValueError(f"{name} needs an API key in the environment variable {variable}.")
-    return HostedModel(name, model, url, key)
+    # Free models otherwise think for minutes, and may reach the length limit before they answer.
+    options = {"reasoning": {"effort": "low"}} if service == "openrouter" else {}
+    return HostedModel(name, model, url, key, options=options)
 
 
 def _messages(system: str, prompt: str) -> list[dict]:

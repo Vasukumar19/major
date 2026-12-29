@@ -49,8 +49,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-tests", action="store_true", help="do not run any tests (no Docker needed)")
     parser.add_argument("--score", action="store_true", help="run the official harness once on each final patch")
     parser.add_argument("--candidates", type=int, default=Config.candidates)
-    parser.add_argument("--num-ctx", type=int, help="context size in tokens (default: 8192 for ollama, else 32768)")
-    parser.add_argument("--max-tokens", type=int, help="longest answer in tokens (default: 2048 for ollama, else 8192)")
+    parser.add_argument("--num-ctx", type=int, help="context size in tokens (default: 8192 for ollama, else 65536)")
+    parser.add_argument("--max-tokens", type=int, help="longest answer in tokens (default: 2048 for ollama, else 16384)")
     parser.add_argument("--resume", action="store_true",
                         help="keep finished reports in --out made with the same model and settings")
     parser.add_argument("--dataset", default=LITE, help="Hugging Face name or local .jsonl file")

@@ -3,7 +3,7 @@
 Needs no model and no Docker. "Right" means a source file that the real
 upstream fix changed; that answer is used here for scoring only.
 
-    # The benchmark tasks whose issue text is saved in this repository (about a minute):
+    # The 17 tasks whose issue text is saved in this repository (downloads 5 repositories the first time):
     python scripts/eval_finder.py --saved
 
     # All 300 SWE-bench Lite tasks (downloads the dataset and 12 repositories):
