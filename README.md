@@ -39,7 +39,7 @@ python scripts/run.py --model openrouter:MODEL:free --repo ../my_project --issue
 
 - Replace `MODEL` with a name from [openrouter.ai/models](https://openrouter.ai/models). Free models are often busy; give two or three names after `--model` and they cover for each other.
 - With a Google key, the name is `gemini:MODEL`, for example `gemini:gemini-3.5-flash-lite`. Models from both services can share a run.
-- `--cohort --score --resume` runs all 20 benchmark tasks, grades them with the official tests and writes a table to `results/summary.md`. When the free limit is reached, run the same command again the next day.
+- `--cohort --score --resume` runs all 20 benchmark tasks, grades them with the official tests and writes a table to `results/summary.md`. When the free limit is reached, run the same command again the next day: it goes on where it stopped.
 - `--at-once 3` works on three tasks side by side, which saves time when hosted models answer slowly.
 - `--no-tests` works without Docker, but the choice between patches is then much weaker.
 - The patch and everything that led to it are saved in `results/`.
@@ -53,7 +53,7 @@ python scripts/run.py --model openrouter:MODEL:free --repo ../my_project --issue
 | **Write** | Five patches at the same time, from different models, with different goals and files in view |
 | **Check** | Each patch runs against the tests in its own container without network |
 | **Improve** | If the best patch still fails, the model sees the test output and tries again |
-| **Choose** | Fewest broken tests, then passes the bug test, then most agreement, then smallest |
+| **Choose** | Fewest broken tests, then passes the bug test. If several patches are equally good, a model compares them |
 
 The engine only ever receives the issue text and the code. Benchmark hints,
 official tests and official results never reach it. More in [docs/DESIGN.md](docs/DESIGN.md).

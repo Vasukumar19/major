@@ -53,7 +53,7 @@ Other problems the new design removes:
 | Write | 5 candidates with different goals and files, as SEARCH/REPLACE edits, written at the same time by different models. A failed edit is explained and retried once; a model that names a file it was not shown gets that file | `prompts.py`, `edits.py` |
 | Check | Each candidate runs in a fresh container with no network. Tests that seem broken run again alone, because some fail at random | `checks.py` |
 | Improve | If the best candidate still fails a test, the model sees the patch and the test output and writes one more candidate. It competes with the others | `runner.py` |
-| Choose | Fewest broken tests, then passes the issue test, then most votes, then smallest | `choose.py` |
+| Choose | Fewest broken tests, then passes the issue test. If different patches are still equal, a model compares them with the issue; without its verdict most votes, then smallest | `choose.py`, `prompts.py` |
 | Score | Optional official harness run, after the patch is saved. If it fails, the benchmark's own fix is run the same way; when that fails too, the computer is at fault and the task is reported as not scored | `score.py`, used only by `scripts/run.py` |
 
 The engine receives a `RepairTask`: id, issue text, repository and commit. It has
