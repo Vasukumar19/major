@@ -27,6 +27,11 @@ _PATH_REPEAT = 3  # A word in the path counts as three mentions in the file.
 _WHOLE_FILE, _BEST_FUNCTIONS, _DEFINES, _LAST_NAMED = 0.75, 0.5, 0.25, 0.35
 _FUNCTIONS_PER_FILE = 3
 
+# For test files: a path like the target's counts twice as much as the best match with the issue.
+# Chosen on 79 SWE-bench Lite tasks and checked on 85 others, all outside the cohort.
+_SAME_PATH = 2.0
+_LAYOUT_WORDS = {"src", "lib", "test", "tests", "testing", "init", "py"}  # Where a file is kept, not what it is about.
+
 _FILE_NAME = re.compile(r"[\w./\\-]{1,200}\.py\b")
 # Names in backticks, before "(", after ".", or written like code: snake_case, camelCase.
 _CODE_NAME = re.compile(
@@ -43,6 +48,11 @@ def tokenize(text: str) -> list[str]:
         if len(parts) > 1:
             tokens.extend(part.lower() for part in parts)
     return [t for t in tokens if len(t) > 2]
+
+
+def path_words(path: str) -> set[str]:
+    """What a file is about: the same for pkg/core/_axes.py and pkg/core/tests/test_axes.py."""
+    return {part.lower() for part in _PART.findall(path)} - _LAYOUT_WORDS
 
 
 def bm25(query: list[str], documents: list[list[str]]) -> list[float]:
@@ -143,12 +153,6 @@ class Finder:
     def _documents(self, paths: list[str]) -> tuple[list[str], list[list[str]]]:
         return paths, [tokenize(p) * _PATH_REPEAT + tokenize(self.snapshot.files[p]) for p in paths]
 
-    @staticmethod
-    def _rank(paths: list[str], docs: list[list[str]], query: str) -> list[Ranked]:
-        scores = bm25(tokenize(query), docs)
-        ranked = [Ranked(p, round(s, 4)) for p, s in zip(paths, scores)]
-        return sorted(ranked, key=lambda r: (-r.score, r.path))
-
     def rank_files(self, issue: str) -> list[Ranked]:
         """All source files, best match first."""
         paths, docs = self._source_docs
@@ -222,12 +226,23 @@ class Finder:
         return [units[i] for i in order]
 
     def rank_tests(self, issue: str, targets: list[str]) -> list[str]:
-        """Existing test files, those named after a target module first."""
-        ranked = [r.path for r in self._rank(*self._documents(self.snapshot.test_paths), issue)]
-        stems = {p.rsplit("/", 1)[-1][:-3].strip("_") for p in targets} - {"init", "main"}
+        """Existing test files. The targets take turns: the best test file of each, then the second best, and so on.
 
-        def named_after_target(path: str) -> bool:
-            words = path.rsplit("/", 1)[-1][:-3]
-            return any(words in (f"test_{s}", f"{s}_test") for s in stems)
+        A test file fits a target when their paths share words, and better still when it also matches the issue.
+        """
+        paths, docs = self._documents(self.snapshot.test_paths)
+        matches = bm25(tokenize(issue), docs)
+        best = max(matches, default=0.0) or 1.0
 
-        return sorted(ranked, key=lambda p: not named_after_target(p))
+        def best_first(target: str) -> list[str]:
+            wanted = path_words(target)
+            folders = [name for name in target.split("/")[:-1] if name not in _LAYOUT_WORDS]
+            needed = wanted - path_words("".join(folders[:1]))  # A flat tests/ folder does not repeat the package's name.
+            scores = {}
+            for path, match in zip(paths, matches):
+                words = path_words(path)
+                scores[path] = match / best + _SAME_PATH * len(wanted & words) / (len(needed | words) or 1)
+            return sorted(paths, key=lambda path: (-scores[path], path))
+
+        turns = zip(*map(best_first, targets or [""]))
+        return list(dict.fromkeys(path for turn in turns for path in turn))

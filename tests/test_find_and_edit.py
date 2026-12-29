@@ -74,6 +74,35 @@ def test_test_files_named_after_the_target_come_first():
     assert finder.rank_tests("discount", ["shop/mail.py"])[0] == "tests/test_mail.py"
 
 
+TEST_FILES = dict.fromkeys([
+    "pkg/core/tests/test_base.py", "pkg/svm/tests/test_bounds.py", "pkg/svm/tests/test_svm.py",
+    "tests/test_mail.py", "tests/test_util_typing.py",
+], "def test_it():\n    pass\n")
+
+
+@pytest.mark.parametrize("target,best", [
+    ("pkg/svm/base.py", "pkg/svm/tests/test_svm.py"),  # Not the test_base.py of another folder.
+    ("pkg/svm/__init__.py", "pkg/svm/tests/test_svm.py"),
+    ("src/pkg/util/typing.py", "tests/test_util_typing.py"),
+    ("lib/pkg/_mail.py", "tests/test_mail.py"),
+])
+def test_test_files_are_found_by_folder_and_parts_of_the_name(target, best):
+    assert Finder(RepoSnapshot(TEST_FILES)).rank_tests("it fails", [target])[0] == best
+
+
+def test_each_target_in_turn_gives_its_best_test_file():
+    finder = Finder(RepoSnapshot(TEST_FILES))
+    ranked = finder.rank_tests("wrong bounds", ["pkg/svm/base.py", "pkg/mail.py", "pkg/util/typing.py"])
+    assert ranked[:3] == ["pkg/svm/tests/test_bounds.py", "tests/test_mail.py", "tests/test_util_typing.py"]
+    assert ranked[3] == "pkg/svm/tests/test_svm.py"  # The second best of the first target.
+    assert sorted(ranked) == sorted(TEST_FILES)
+
+
+def test_test_files_without_a_target_are_ranked_by_the_issue():
+    assert Finder(RepoSnapshot(FILES)).rank_tests("mail", []) == ["tests/test_mail.py", "tests/test_cart.py"]
+    assert Finder(RepoSnapshot({})).rank_tests("mail", ["shop/mail.py"]) == []
+
+
 def test_function_ranking_and_line_ranges():
     finder = Finder(RepoSnapshot(FILES))
     assert finder.rank_units("apply discount percent", ["shop/cart.py"])[0].name == "Cart.apply_discount"
