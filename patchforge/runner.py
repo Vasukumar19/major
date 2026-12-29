@@ -222,18 +222,26 @@ class Runner:
         room = self._room(job.issue)
         neighbour = job.finder.snapshot.files.get(evidence.test_files[0], "") if evidence.test_files else ""
         example = "\n".join(neighbour.split("\n")[:50])[: min(2500, room // 5)]
-        first_prompt = prompt = prompts.reproduce_prompt(job.issue, self._test_context(job), evidence.issue_test_path, example)
+        prompt = prompts.reproduce_prompt(job.issue, self._test_context(job), evidence.issue_test_path, example)
+        if not self._ask_for_test(prompt, job, evidence):
+            job.report.notes.append("No test written from the issue fails on the original code; choosing without one.")
+
+    def _ask_for_test(self, first_prompt: str, job: _Job, evidence: Evidence, may_decline: bool = False) -> bool:
+        """Let the model try until a test shows the bug. False if none does, or if it declines to write one."""
+        prompt = first_prompt
         for attempt in range(self.config.issue_test_tries):
             reply = self._ask(prompt, job.report, 0.0 if attempt == 0 else self.config.temperature, first=attempt).text
             code = prompts.parse_code_block(reply)
             if "def test" not in code:
+                if may_decline:
+                    return False
                 continue
             problem = evidence.use_issue_test(code)
             if not problem:
-                job.report.issue_test = code
-                return
-            prompt = prompts.retry_test_prompt(first_prompt, code, problem, min(5000, room // 4))
-        job.report.notes.append("No test written from the issue fails on the original code; choosing without one.")
+                job.report.issue_test = evidence.issue_test.code
+                return True
+            prompt = prompts.retry_test_prompt(first_prompt, code, problem, min(5000, self._room(job.issue) // 4))
+        return False
 
     def _review_issue_test(self, job: _Job, evidence: Evidence, candidates: list[Candidate]) -> None:
         """When every patch fails the test for the issue, the test may be wrong: let the model look at it again."""
@@ -241,24 +249,19 @@ class Runner:
         if not best or best.fixes_issue is None or any(c.fixes_issue for c in candidates):
             return
         logger.info("%s: every patch fails the test for the issue; reviewing it", job.report.instance_id)
-        old = evidence.issue_test.code
         try:
             output = evidence.run_issue_test(best).failures()
-            prompt = prompts.review_test_prompt(job.issue, self._test_context(job), evidence.issue_test_path, old, output,
-                                                self._room(job.issue) // 4)
-            code = prompts.parse_code_block(self._ask(prompt, job.report).text)
-            if "def test" not in code or code == old:
-                return
-            problem = evidence.use_issue_test(code)
+            prompt = prompts.review_test_prompt(job.issue, self._test_context(job), evidence.issue_test_path,
+                                                evidence.issue_test.code, output, self._room(job.issue) // 4)
+            corrected = self._ask_for_test(prompt, job, evidence, may_decline=True)
         except CheckError as exc:
             job.report.notes.append(f"The test for the issue could not be reviewed: {exc}")
             evidence.complete = False
             return
-        if problem:
-            job.report.notes.append("The corrected test for the issue does not show the bug; keeping the first one.")
+        if not corrected:
+            job.report.notes.append("Every patch fails the test for the issue. A review of the test did not change it.")
             return
         job.report.notes.append("Every patch failed the first test for the issue. The model found it wrong and corrected it.")
-        job.report.issue_test = code
         for candidate in candidates:
             candidate.fixes_issue, candidate.issue_failures = None, []
         evidence.check(candidates)

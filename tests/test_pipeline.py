@@ -23,7 +23,7 @@ from patchforge.checks import (
     parse_run,
 )
 from patchforge.choose import Candidate, choose
-from patchforge.evidence import Evidence
+from patchforge.evidence import Evidence, undefined_names
 from patchforge.finder import CodeUnit
 from patchforge.models import (
     Answer,
@@ -348,11 +348,15 @@ def test_a_test_that_every_patch_fails_is_reviewed(repo):
     assert "corrected it" in report.notes[-1]
 
     shows_nothing = "```python\ndef test_nothing():\n    pass\n```"
-    for review, note in [("KEEP", 0), (shows_nothing, 1)]:
+    for review in ("KEEP", shows_nothing):
         model = ScriptedModel(tests=[crashes], patches=[wrong, GOOD_PATCH], reviews=[review])
         report = run(repo, model)
-        assert len(report.notes) == note and "discount(200) == 180" in report.issue_test
+        assert "did not change it" in report.notes[-1] and "discount(200) == 180" in report.issue_test
         assert len(report.candidates) == 4 and report.candidates[3]["revises"] is not None  # The usual second attempt.
+
+    model = ScriptedModel(tests=[crashes], patches=[wrong, wrong, GOOD_PATCH], reviews=[shows_nothing, ISSUE_TEST])
+    report = run(repo, model)
+    assert "corrected it" in report.notes[-1] and "No test in it fails on the current code" in model.prompts[-1]
 
 
 def test_equally_good_patches_are_compared_by_a_model(repo):
@@ -465,6 +469,7 @@ def test_only_the_reason_of_a_failure_is_shown():
     ("    pytest.skip('later')", "No test in it fails"),
     ("    open('/no/such/file')", "because of the computer"),  # Just like an existing test.
     ("    open('/no/such/file')\n\n\ndef test_b():\n    assert discount(200, 10) == 180", ""),
+    ("    assert Cart(200).total(10) == 180", "neither imports nor defines: Cart"),
 ])
 def test_a_test_for_the_issue_must_fail_because_of_the_bug(repo, body, problem):
     (repo / "test_cart.py").write_text(TEST + "\n\ndef test_file():\n    open('/no/such/file')\n")
@@ -472,6 +477,43 @@ def test_a_test_for_the_issue_must_fail_because_of_the_bug(repo, body, problem):
     evidence.run_original(1)
     answer = evidence.use_issue_test(f"import pytest\n\nfrom cart import discount\n\n\ndef test_a():\n{body}\n")
     assert problem in answer and bool(answer) == bool(problem) == (evidence.issue_test is None)
+
+
+def test_a_forgotten_import_is_added(repo):
+    evidence = Evidence(LocalTestRunner(repo, allow_host_execution=True), "toy", ["test_cart.py"], [])
+    code = "from __future__ import annotations\nfrom cart import discount\n\ndef test_a():\n    assert math.isclose(discount(200, 10), 180)\n"
+    assert not evidence.use_issue_test(code) and "annotations\nimport math\nfrom cart" in evidence.issue_test.code
+    assert evidence.known_errors == frozenset() and "NameError" not in evidence.run_issue_test(candidate(0)).output
+
+
+def test_names_a_test_does_not_define():
+    code = """
+import os
+from a import b as c
+
+LIMIT = 1
+
+class TestIt:
+    size = LIMIT
+
+    def test_a(self, tmp_path):
+        global made
+        made = [n for n in range(3) if n]
+        try:
+            os.remove(tmp_path)
+        except OSError as error:
+            print(error, __file__, c)
+        with open(tmp_path) as file:
+            Path(file).touch(self.size)
+
+def test_b():
+    def inner():
+        return later
+    later = 1
+    return inner(), made, tmp_path
+"""
+    assert undefined_names(code) == {"Path", "tmp_path"}
+    assert undefined_names(code + "from b import *\n") == undefined_names("def broken(:") == set()
 
 
 def test_the_judge_sees_test_results_only_if_they_differ():

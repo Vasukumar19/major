@@ -1,13 +1,19 @@
 """What tests say about each patch: existing tests, and one that a model wrote from the issue."""
 from __future__ import annotations
 
+import ast
+import builtins
 import logging
+import symtable
+import sys
 from dataclasses import dataclass
 
 from .checks import CheckError, TestRun, TestRunner
 from .choose import Candidate
 
 logger = logging.getLogger(__name__)
+
+_MODULES = sys.stdlib_module_names | {"pytest"}
 
 
 @dataclass(frozen=True)
@@ -52,6 +58,10 @@ class Evidence:
 
     def use_issue_test(self, code: str) -> str:
         """Take this test for the issue if it shows the bug. Otherwise say what is wrong with it."""
+        missing = undefined_names(code)
+        if unknown := sorted(missing - _MODULES):
+            return f"It uses names that it neither imports nor defines: {', '.join(unknown)}."
+        code = add_imports(code, sorted(missing))
         run = self.tests.run({self.issue_test_path: code}, [self.issue_test_path])
         if not run.tests_ran:
             return f"This could not be run properly:\n\n{run.failures()}"
@@ -120,3 +130,31 @@ class Evidence:
         for candidate in different:
             if candidate.issue_failures:
                 candidate.fixes_issue = set(candidate.issue_failures) <= impossible
+
+
+def undefined_names(code: str) -> set[str]:
+    """Names a test uses but never defines. It would fail because of them, not because of the bug."""
+    try:
+        module = symtable.symtable(code, "test", "exec")
+    except SyntaxError:  # The test run will report it.
+        return set()
+    if "import *" in code:
+        return set()
+    scopes = [module]
+    for scope in scopes:  # Grows while it is read.
+        scopes += scope.get_children()
+    names = [(scope, name) for scope in scopes for name in scope.get_symbols()]
+    defined = {name.get_name() for scope, name in names if (scope is module or name.is_declared_global())
+               and (name.is_assigned() or name.is_imported() or name.is_namespace())}
+    used = {name.get_name() for _, name in names if name.is_referenced() and name.is_global()}
+    return used - defined - set(dir(builtins)) - {"__file__"}
+
+
+def add_imports(code: str, modules: list[str]) -> str:
+    """Models sometimes forget to import a standard module."""
+    if not modules:
+        return code
+    future = [node.end_lineno for node in ast.parse(code).body if isinstance(node, ast.ImportFrom) and node.module == "__future__"]
+    lines = code.split("\n")
+    start = max(future, default=0)
+    return "\n".join([*lines[:start], *(f"import {name}" for name in modules), *lines[start:]])
