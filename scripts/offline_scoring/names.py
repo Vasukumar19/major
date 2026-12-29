@@ -1,4 +1,5 @@
 """A name server for the test containers that knows only httpbin.org. Usage: names.py ADDRESS"""
+import contextlib
 import socket
 import struct
 import sys
@@ -24,7 +25,5 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
     server.bind((ADDRESS, 53))
     while True:
         query, client = server.recvfrom(512)
-        try:
+        with contextlib.suppress(IndexError, UnicodeDecodeError, struct.error):  # Not a name query.
             server.sendto(answer(query), client)
-        except (IndexError, UnicodeDecodeError, struct.error):
-            pass  # Not a name query.
