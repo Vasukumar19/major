@@ -483,6 +483,9 @@ def test_only_the_reason_of_a_failure_is_shown():
     run = parse_run(output, 1)
     assert run.failures().endswith(nested.strip()) and "TypeError: no name" in run.failures() and "a.py:1" not in run.failures()
     assert run.error_lines == {"TypeError: no name", "assert 1 == 2", nested[4:].strip()}
+    old = parse_run("F.\n== short test summary info ==\nFAIL t.py::test_x\n== FAILURES ==\n__ test_x __\nE   assert 0\n== 1 failed ==\n", 1)
+    assert old.failures().startswith("FAILURES") and "assert 0" in old.failures() and old.failed == {"t.py::test_x"}
+    assert "no tests ran" in parse_run("no tests ran in 0.01s", 5).failures()
 
 
 @pytest.mark.parametrize(("body", "problem"), [
@@ -567,6 +570,21 @@ def test_missing_docker_program_is_a_check_error(monkeypatch):
     monkeypatch.setenv("PATCHFORGE_DOCKER_COMMAND", "patchforge-no-such-docker")
     with pytest.raises(CheckError):
         DockerTestRunner("image").run({}, ["t.py"])
+
+
+def test_an_old_pytest_without_the_newest_option_still_runs(tmp_path, monkeypatch):
+    fake = tmp_path / "docker.py"
+    fake.write_text("""import sys
+if "run" in sys.argv:
+    if "--show-capture=no" in sys.argv:
+        print("pytest.py: error: unrecognized arguments: --show-capture=no", file=sys.stderr)
+        sys.exit(4)
+    print("=== short test summary info ===\\nPASSED t.py::test_a\\nFAIL t.py::test_b")
+    sys.exit(1)
+""")
+    monkeypatch.setenv("PATCHFORGE_DOCKER_COMMAND", f"{sys.executable} {fake}")
+    run = DockerTestRunner("image").run({}, ["t.py"])
+    assert run.passed == {"t.py::test_a"} and run.failed == {"t.py::test_b"} and run.tests_ran
 
 
 def test_image_name():

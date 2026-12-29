@@ -15,9 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-# Names of passed tests, but not what they print: it would drown the errors.
-_PYTEST = ["-m", "pytest", "-q", "-rap", "--show-capture=no", "--tb=short", "-p", "no:cacheprovider",
-           "--continue-on-collection-errors"]
+_PYTEST = ["-m", "pytest", "-q", "-rap", "--tb=short", "-p", "no:cacheprovider", "--continue-on-collection-errors"]
+_QUIET = "--show-capture=no"  # What the tests print would drown their errors.
 
 
 class CheckError(RuntimeError):
@@ -52,7 +51,8 @@ class TestRun:
         """The part of the output that explains what went wrong."""
         if self.timed_out:
             return "The tests did not finish in time."
-        text = self.output.rpartition("short test summary info")[0] or self.output
+        before, _, after = self.output.rpartition("short test summary info")
+        text = before if re.search(" (FAILURES|ERRORS) =", before) else after  # Old versions of pytest print the summary first.
         start = max(text.find(" FAILURES "), text.find(" ERRORS "))
         text = re.split(r"^=+ warnings summary ", text[max(start, 0):], maxsplit=1, flags=re.M)[0]
         return text.strip("= \n")[-limit:]
@@ -69,7 +69,7 @@ def parse_run(output: str, exit_code: int | None, timed_out: bool = False) -> Te
     # Only the final summary counts: a test may print lines that look like results.
     summary = output.rpartition("short test summary info")[2] if "short test summary info" in output else ""
     passed = frozenset(m.strip() for m in re.findall(r"^PASSED (.+)$", summary, re.M))
-    failed = frozenset(re.findall(r"^FAILED (\S+?::[^\s\[]+(?:\[.*?\](?= - |$))?)", summary, re.M))
+    failed = frozenset(re.findall(r"^FAIL(?:ED)? (\S+?::[^\s\[]+(?:\[.*?\](?= - |$))?)", summary, re.M))  # Old versions say FAIL.
     return TestRun(passed, exit_code, output, timed_out, len(re.findall(r"^ERROR ", summary, re.M)), failed)
 
 
@@ -91,6 +91,7 @@ class DockerTestRunner:
         self.pull_timeout_s = pull_timeout_s
         command = os.getenv("PATCHFORGE_DOCKER_COMMAND", "").strip()
         self.docker = shlex.split(command, posix=os.name != "nt") if command else ["docker"]
+        self._options = [*_PYTEST, _QUIET]
         self._ready = False
 
     @staticmethod
@@ -125,7 +126,7 @@ class DockerTestRunner:
         name = f"patchforge-{uuid.uuid4().hex[:12]}"
         command = [
             *self.docker, "run", "--rm", "-i", "--name", name, "--network", "none", "--pids-limit", "1024",
-            self.image, "sh", "-c", self._SCRIPT, "sh", *_PYTEST, *test_files,
+            self.image, "sh", "-c", self._SCRIPT, "sh", *self._options, *test_files,
         ]
         try:
             done = subprocess.run(command, input=_tar(changes), capture_output=True, timeout=self.timeout_s)
@@ -138,6 +139,9 @@ class DockerTestRunner:
         output = _text(done.stdout, done.stderr)
         if done.returncode in (125, 126, 127):  # Docker's own failures, not pytest's.
             raise CheckError(f"The test container did not start: {output.strip()[-400:]}")
+        if _QUIET in self._options and f"unrecognized arguments: {_QUIET}" in output:
+            self._options.remove(_QUIET)  # The project uses a pytest from before version 3.5.
+            return self.run(changes, test_files)
         return parse_run(output, done.returncode)
 
 
@@ -162,7 +166,7 @@ class LocalTestRunner:
                 target.write_bytes(text.encode("utf-8", "surrogateescape"))
             env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
             try:
-                done = subprocess.run([sys.executable, *_PYTEST, *test_files], cwd=copy,
+                done = subprocess.run([sys.executable, *_PYTEST, _QUIET, *test_files], cwd=copy,
                                       env=env, capture_output=True, timeout=self.timeout_s)
             except subprocess.TimeoutExpired as exc:
                 return parse_run(_text(exc.stdout, exc.stderr), None, timed_out=True)
