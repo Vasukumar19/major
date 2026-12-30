@@ -1,6 +1,7 @@
 """checking, choosing, model calls and the whole pipeline with a scripted model."""
 import importlib.util
 import json
+import shlex
 import subprocess
 import sys
 import threading
@@ -223,20 +224,56 @@ def test_random_test_failures_are_not_blamed_on_the_patch(repo):
             alone = "::" in test_files[0]
             return TestRun(frozenset({"a::t", "a::u"} if alone or not changes else {"a::u"}), 0, "")
 
-    report = Runner(ScriptedModel(), "scripted", Flaky(), Config(candidates=1)).run(
-        RepairTask("toy", ISSUE), RepoSnapshot.from_dir(repo))
-    assert report.candidates[0]["broken_tests"] == [] and report.confidence == "medium"
+    class OldPytest(Flaky):
+        def run(self, changes, test_files):
+            if "::" in test_files[0]:  # It cannot find names like test_a[b.py::c], and then runs nothing at all.
+                return TestRun(frozenset(), 4, "ERROR: not found")
+            self.calls += 1
+            return TestRun(frozenset({"a::t", "a::u"} if self.calls != 3 else {"a::u"}), 0, "")
+
+    for tests in (Flaky(), OldPytest()):
+        report = Runner(ScriptedModel(tests=["no test"]), "scripted", tests, Config(candidates=1)).run(
+            RepairTask("toy", ISSUE), RepoSnapshot.from_dir(repo))
+        assert report.candidates[0]["broken_tests"] == [] and report.confidence == "medium"
 
 
-def test_missing_docker_still_yields_a_patch(repo):
+def test_missing_docker_costs_no_questions_about_patches(repo):
     class NoDocker:
         def run(self, changes, test_files):
             raise CheckError("Docker did not answer")
 
-    report = Runner(ScriptedModel(), "scripted", NoDocker(), Config(candidates=1)).run(
-        RepairTask("toy", ISSUE), RepoSnapshot.from_dir(repo))
-    assert report.patch and report.confidence == "low" and "Docker did not answer" in report.notes[0]
+    model = ScriptedModel()
+    report = Runner(model, "scripted", NoDocker(), Config(candidates=1)).run(RepairTask("toy", ISSUE), RepoSnapshot.from_dir(repo))
+    assert not report.patch and len(model.prompts) == 1 and "Docker did not answer" in report.notes[0]
     assert not report.complete  # So --resume repeats it when Docker is back.
+
+
+def test_a_killed_container_is_not_blamed_on_the_patch(repo):
+    class Killed(LocalTestRunner):
+        seen = set()
+
+        def run(self, changes, test_files):
+            kind = (bool(changes), *test_files)
+            if kind not in self.seen:  # Every kind of run dies the first time.
+                self.seen.add(kind)
+                return TestRun(frozenset(), 137, "Killed")
+            return super().run(changes, test_files)
+
+    report = Runner(ScriptedModel(), "scripted", Killed(repo, allow_host_execution=True), Config(candidates=1)).run(
+        RepairTask("toy", ISSUE), RepoSnapshot.from_dir(repo))
+    assert report.candidates[0]["broken_tests"] == [] and report.confidence == "high"
+
+
+def test_a_project_with_a_src_folder_is_tested_with_the_patch(repo, tmp_path, monkeypatch):
+    (repo / "src").mkdir()
+    (repo / "cart.py").rename(repo / "src/cart.py")
+    monkeypatch.setenv("PYTHONPATH", str(repo / "src"))  # Like after "pip install -e".
+    (repo / "my_env").mkdir()
+    (repo / "my_env/pyvenv.cfg").write_text("")
+    (repo / "my_env/numpy.py").write_text("x = 1\n")
+    assert set(RepoSnapshot.from_dir(repo).files) == {"src/cart.py", "test_cart.py"}
+    run = LocalTestRunner(repo, allow_host_execution=True).run({"src/cart.py": CART.replace("EUR", "USD")}, ["test_cart.py"])
+    assert run.failed == {"test_cart.py::test_label"}
 
 
 def test_a_task_is_repeated_when_docker_failed_for_one_patch(repo):
@@ -461,6 +498,30 @@ def script():
     return module
 
 
+def test_issue_files_from_windows(script, tmp_path):
+    path = tmp_path / "bug.txt"
+    for data in ("a\r\nb".encode("utf-16"), "a\r\nb".encode("utf-8-sig"), b"a\nb"):
+        path.write_bytes(data)
+        assert script._read_issue(path) == "a\nb"
+    for data, problem in ((b"caf\xe9", "not UTF-8"), (b" \n", "empty")):
+        path.write_bytes(data)
+        with pytest.raises(ValueError, match=problem):
+            script._read_issue(path)
+
+
+def test_a_patch_for_your_own_project_is_shown_and_saved(script, repo, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(script, "build_models", lambda *_: ScriptedModel())
+    (tmp_path / "bug.txt").write_text(ISSUE)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)  # The project is only a part of this repository.
+    out = tmp_path / "out"
+    assert script.main(["--model", "x:y", "--repo", str(repo), "--issue", str(tmp_path / "bug.txt"), "--out", str(out)]) == 0
+    printed = capsys.readouterr().out
+    command = shlex.split(printed.strip().splitlines()[-1])
+    assert GOOD in printed and command[-1] == str(out / "repo-bug.patch")
+    subprocess.run(command, cwd=repo, check=True)
+    assert GOOD in (repo / "cart.py").read_text()
+
+
 def test_only_the_code_changes_the_engine_version(script, tmp_path, monkeypatch):
     def commit(name: str) -> str:
         (tmp_path / name).parent.mkdir(exist_ok=True)
@@ -491,12 +552,12 @@ def test_results_table_tells_unscored_from_unsolved(script):
 
 
 def test_only_the_reason_of_a_failure_is_shown():
-    nested = "E   short test summary info of another run\n"
+    nested = "E   ==== ERRORS ====\nE   short test summary info of another run\n"
     output = ("=== FAILURES ===\n___ test_x ___\nt.py:3: in test_x\nE   TypeError: no name\nE   assert 1 == 2\n" + nested
               + "=== warnings summary ===\n" + "a.py:1: old\n" * 500 + "=== short test summary info ===\nFAILED t.py::test_x - T\n")
     run = parse_run(output, 1)
     assert run.failures().endswith(nested.strip()) and "TypeError: no name" in run.failures() and "a.py:1" not in run.failures()
-    assert run.error_lines == {"TypeError: no name", "assert 1 == 2", nested[4:].strip()}
+    assert run.error_lines == {"TypeError: no name", "assert 1 == 2", "short test summary info of another run", "==== ERRORS ===="}
     old = parse_run("F.\n== short test summary info ==\nFAIL t.py::test_x\n== FAILURES ==\n__ test_x __\nE   assert 0\n== 1 failed ==\n", 1)
     assert old.failures().startswith("FAILURES") and "assert 0" in old.failures() and old.failed == {"t.py::test_x"}
     assert "no tests ran" in parse_run("no tests ran in 0.01s", 5).failures()
@@ -511,6 +572,7 @@ def test_only_the_reason_of_a_failure_is_shown():
     ("    open('/no/such/file')\n\n\ndef test_b():\n    assert discount(200, 10) == 180", ""),
     ("    assert Cart(200).total(10) == 180", "neither imports nor defines: Cart"),
     ("    raise OSError(-3, 'Temporary failure in name resolution')", "needs the internet"),
+    ("    assert datetime.now() == discount(200, 10)", "neither imports nor defines: datetime"),  # Not repaired by "import datetime".
 ])
 def test_a_test_for_the_issue_must_fail_because_of_the_bug(repo, body, problem):
     (repo / "test_cart.py").write_text(TEST + "\n\ndef test_file():\n    open('/no/such/file')\n")
@@ -574,6 +636,8 @@ def test_only_the_summary_counts_as_results():
     assert result.passed == {"a.py::t[x y]"} and result.tests_ran and not result.all_passed
     assert result.failed == {"a.py::u", "a.py::T::v[a - b]", "a.py::old_pytest"}
     assert not TestRun(frozenset(), 2, "").tests_ran
+    for not_loaded in ("ERROR a.py - ImportError: no", "FAILED a.py", "FAILED a.py - no", "FAIL a.py"):  # New and old versions.
+        assert not parse_run(f"=== short test summary info ===\nFAILED b.py::t - no\n{not_loaded}\n", 1).tests_ran
 
 
 def test_local_runner_needs_permission_and_paths_cannot_escape(repo):
@@ -657,9 +721,10 @@ def test_ollama_receives_the_context_size(server):
 
 def test_hosted_answer_is_put_together_from_the_stream(server):
     usage = {"prompt_tokens": 9, "completion_tokens": 3}
-    server.replies.append((200, [": keep-alive\n\n", event("fi"), event("xed"), event(finish="stop", usage=usage), "data: [DONE]\n\n"]))
+    halves = [event("fixed \ud83d"), event("\ude00")]  # One character in two parts.
+    server.replies.append((200, [": keep-alive\n\n", *halves, event("\ud83d."), event(finish="stop", usage=usage), "data: [DONE]\n\n"]))
     answer = HostedModel("x", "m", server.url, "k").ask("caf\udce9", system="s")
-    assert answer == Answer("fixed", "x", 9, 3)
+    assert answer == Answer("fixed \U0001f600\ufffd.", "x", 9, 3)
     assert server.requests[0]["path"] == "/chat/completions"
     assert [m["content"] for m in server.requests[0]["messages"]] == ["s", "caf?"]
 

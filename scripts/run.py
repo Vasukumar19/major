@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
+import signal
 import subprocess
 import sys
 import threading
@@ -30,7 +32,7 @@ sys.path.insert(0, str(ROOT))
 from dotenv import load_dotenv  # noqa: E402
 
 from patchforge.answers import SavedAnswers  # noqa: E402
-from patchforge.checks import DockerTestRunner, LocalTestRunner  # noqa: E402
+from patchforge.checks import CheckError, DockerTestRunner, LocalTestRunner  # noqa: E402
 from patchforge.models import build_models, default_limits  # noqa: E402
 from patchforge.runner import Config, RepairTask, Report, Runner  # noqa: E402
 from patchforge.score import official_score  # noqa: E402
@@ -71,6 +73,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--score only works for benchmark tasks")
 
     load_dotenv()
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")  # Not every Windows console can show every letter.
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("patchforge").setLevel(logging.INFO)
     num_ctx, max_tokens = default_limits(args.model)
@@ -86,9 +90,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.repo:
         tests = LocalTestRunner(args.repo, allow_host_execution=True) if args.run_tests_here and not args.no_tests else None
-        task = RepairTask(args.repo.resolve().name, args.issue.read_text("utf-8"))
+        task = RepairTask(f"{args.repo.resolve().name}-{args.issue.stem}", _read_issue(args.issue))
         report = Runner(models, model_name, tests, config).run(task, RepoSnapshot.from_dir(args.repo))
-        _show(report, report.save(args.out))
+        path = report.save(args.out)
+        _show(report, path)
+        if report.patch:
+            patch = path.with_suffix(".patch").resolve()
+            patch.write_bytes(report.patch.encode("utf-8", "surrogateescape"))
+            print(f'\n{report.patch}\nYour files were not changed. To use this patch:\n\n  cd "{args.repo}"\n  {_apply_command(args.repo, patch)}')
         return 0 if report.patch else 1
 
     wanted = cohort() if args.cohort else args.instance
@@ -101,6 +110,8 @@ def main(argv: list[str] | None = None) -> int:
         remove = args.remove_images and not docker.has_image()
         report = Report.load(args.out, instance_id) if args.resume else None
         if report is None or not (report.complete and report.model == model_name and report.config == asdict(config)):
+            if not args.no_tests:
+                docker.prepare()  # Before any question: without tests the answers would be wasted.
             task = RepairTask.from_row(rows[instance_id])
             with one_clone:
                 history = ensure_history(task.repo, ROOT / "repos/history")
@@ -124,15 +135,33 @@ def main(argv: list[str] | None = None) -> int:
         for job in as_completed(jobs):
             try:
                 report = reports[jobs[job]] = job.result()
-            except (OSError, ValueError, subprocess.CalledProcessError) as exc:  # The other tasks go on.
+            except Exception as exc:  # Whatever it was, the other tasks go on.
                 failed += 1
-                print(f"\n{jobs[job]}\n  could not be run: {exc}")
+                print(f"\n{jobs[job]}\n  could not be run: {type(exc).__name__}: {exc}")
                 continue
             _show(report, args.out / f"{report.instance_id}.json")
             summary.write_text(_summary([reports[i] for i in wanted if i in reports], len(wanted), args.score), encoding="utf-8")
     if reports:
         print(f"\n{summary.read_text('utf-8')}\nSaved to {summary}")
-    return 0 if not failed and all(r.patch for r in reports.values()) else 1
+    return 0 if not failed and all(r.complete and r.patch for r in reports.values()) else 1
+
+
+def _apply_command(repo: Path, patch: Path) -> str:
+    """In a part of a larger Git repository, git would silently skip the patch without the name of that part."""
+    part = subprocess.run(["git", "-C", str(repo), "rev-parse", "--show-prefix"], capture_output=True, text=True).stdout.strip()
+    return f'git apply --directory="{part}" "{patch}"' if part else f'git apply "{patch}"'
+
+
+def _read_issue(path: Path) -> str:
+    """The bug report. Windows PowerShell 5 writes UTF-16, and some editors put an invisible mark at the start."""
+    data = path.read_bytes()
+    try:
+        text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValueError(f"{path} is not UTF-8 text. Open it in an editor and save it with the encoding UTF-8.") from None
+    if not text.strip():
+        raise ValueError(f"{path} is empty. Describe the bug in it.")
+    return text.replace("\r\n", "\n")
 
 
 def _rows(wanted: list[str], dataset: str) -> dict[str, dict]:
@@ -196,8 +225,8 @@ def _show(report: Report, path: Path) -> None:
         broken = "not tested" if c["broken_tests"] is None else f"breaks {len(c['broken_tests'])}"
         issue = {None: "-", True: "passes", False: "fails"}[c["fixes_issue"]]
         state = f"{broken}, issue test {issue}, votes {c['votes']}" if c["diff"] else "no usable patch"
-        print(f"  candidate {c['index']}   {c['style']:9} {state}")
-    print(f"  chosen        {report.chosen if report.patch else 'none'} ({report.confidence}): {report.reason}")
+        print(f"  candidate {c['index'] + 1}   {c['style']:9} {state}")
+    print(f"  chosen        {report.chosen + 1 if report.patch else 'none'} ({report.confidence}): {report.reason}")
     for note in report.notes:
         print(f"  note          {note}")
     if official := report.official:
@@ -210,8 +239,15 @@ def _show(report: Report, path: Path) -> None:
     print(f"  {report.model_calls} model calls, {report.seconds:.0f}s, saved to {path}")
 
 
+def _stop(*_) -> None:
+    """Ctrl+C. Without this the program would first finish everything it has started."""
+    print("\nStopped. If this run had --resume, the same command goes on from here.", flush=True)
+    os._exit(130)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGINT, _stop)
     try:
         raise SystemExit(main())
-    except (ValueError, FileNotFoundError, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, CheckError, subprocess.CalledProcessError) as exc:
         raise SystemExit(f"Error: {exc}") from exc

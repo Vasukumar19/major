@@ -79,6 +79,7 @@ def pick_prompt(issue: str, finder: Finder, paths: list[str], others: list[str],
             kept.append(unit)
         names = "\n".join(f"  {u.name}" for u in sorted(kept, key=lambda u: u.start))
         outlines.append(f"{path}\n{names}")
+    more = f"\nOther files in the repository, by folder:\n\n{listed}\n" if listed else ""
     return f"""A user reported this issue:
 
 <issue>
@@ -88,11 +89,7 @@ def pick_prompt(issue: str, finder: Finder, paths: list[str], others: list[str],
 These files may be related. Each lists some of its classes and functions:
 
 {chr(10).join(outlines)}
-{f"""
-Other files in the repository, by folder:
-
-{listed}
-""" if listed else ""}
+{more}
 Which functions or classes most likely need to change to fix the issue? Think about where the wrong behaviour is produced, not only where it is noticed.
 Prefer the files outlined above, but name another file if it is clearly the right place.
 List 1 to 5, most likely first, one per line, in this form and with no other text:

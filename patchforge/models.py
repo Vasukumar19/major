@@ -35,7 +35,6 @@ _THINK_LITTLE = {"reasoning": {"effort": "low"}}
 _THINK_NOT = {"reasoning": {"enabled": False}}
 
 
-
 class ModelError(RuntimeError):
     """A model call failed and trying again will not help."""
 
@@ -109,7 +108,9 @@ class HostedModel:
             raise ModelBusy(f"{self.name}: the answer broke off")
         answer = Answer(_without_thoughts("".join(text)), self.name, int(usage.get("prompt_tokens") or 0),
                         int(usage.get("completion_tokens") or 0), finish == "length")
-        if answer.cut_off and not answer.text.strip():
+        if not answer.text.strip():
+            if not answer.cut_off:
+                raise ModelSlow(f"{self.name}: empty answer")
             if self.options == _THINK_LITTLE and not self.must_think:
                 self.options = _THINK_NOT
             raise ModelSlow(f"{self.name}: used all {max_tokens} tokens for thinking and gave no answer")
@@ -250,11 +251,11 @@ def _build(name: str, num_ctx: int) -> Model:
     if service == "ollama" and model:
         return OllamaModel(name, model, num_ctx)
     if service not in hosted or not model:
-        raise ValueError(f"Unknown model name {name!r}. Use service:model, for example ollama:qwen2.5-coder:14b.")
+        raise ValueError(f"Unknown model name {name!r}. Use service:model, where the service is one of: {', '.join([*hosted, 'ollama'])}.")
     url, variable = hosted[service]
     key = os.getenv(variable, "")
     if not key and url.startswith("https://"):
-        raise ValueError(f"{name} needs an API key in the environment variable {variable}.")
+        raise ValueError(f"{name} needs an API key: write {variable}=YOUR_KEY into the file .env (see README.md).")
     return HostedModel(name, model, url, key, options=_THINK_LITTLE if service == "openrouter" else None)
 
 
@@ -266,6 +267,7 @@ def _messages(system: str, prompt: str) -> list[dict]:
 
 def _without_thoughts(text: str) -> str:
     """Some open models put their thinking into the answer. Edits drafted there must not count."""
+    text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")  # Joins characters that were sent in halves.
     return re.sub(r"\A\s*<(think|thinking|thought)>.*?(</\1>\s*|\Z)", "", text, flags=re.S)
 
 
@@ -288,7 +290,9 @@ def _stream(name: str, url: str, body: dict, headers: dict, start_s: float, limi
                 parts += 1
                 yield part
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode(errors="replace")
+        detail = ""
+        with contextlib.suppress(OSError, http.client.HTTPException):  # Even an error message can break off.
+            detail = exc.read().decode(errors="replace")
         raise _failure(name, detail, exc.code) from exc
     except TimeoutError as exc:
         raise ModelSlow(f"{name}: the connection went silent") from exc
@@ -298,7 +302,8 @@ def _stream(name: str, url: str, body: dict, headers: dict, start_s: float, limi
             raise ModelSlow(f"{name}: no answer in time") from exc
         # A local service that is not running will not appear; a lost connection to the internet comes back.
         kind = ModelError if name.startswith("ollama:") and isinstance(reason, ConnectionRefusedError) else ModelBusy
-        raise kind(f"{name}: {type(reason).__name__}: {reason}") from exc
+        hint = ". Is Ollama running?" if kind is ModelError else ""
+        raise kind(f"{name}: {type(reason).__name__}: {reason}{hint}") from exc
     if not parts:
         raise ModelBusy(f"{name}: empty answer")
 

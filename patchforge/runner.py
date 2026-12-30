@@ -55,7 +55,7 @@ class Config:
     files_considered: int = 8  # Shown as an outline when the model picks functions. run.py shows 15 to hosted models.
     files_used: int = 3  # Searched for a fix even if the model did not pick them.
     edit_retries: int = 1  # Extra calls when an edit does not apply.
-    test_files: int = 4
+    test_files: int = 7
     issue_test_tries: int = 2
     second_attempts: int = 1  # Extra patches written after seeing why the best one fails its tests.
     baseline_runs: int = 2  # Tests must pass every time on the original code to count.
@@ -153,7 +153,7 @@ class Runner:
         report.test_files = finder.rank_tests(task.issue, targets)[: cfg.test_files]
 
         # Prepare the tests on the original code first
-        evidence, tests_work = None, True
+        evidence = None
         if self.tests is None:
             report.notes.append("No test runner: patches are only checked for applying cleanly.")
         else:
@@ -163,8 +163,8 @@ class Runner:
                 self._write_issue_test(job, evidence)
                 job = self._with_clue(job, evidence)
             except CheckError as exc:
-                report.notes.append(f"Tests could not be run: {exc}")
-                evidence, tests_work = None, False
+                report.notes.append(f"Stopped: tests could not be run. {exc}")
+                return False  # Patches written without a test could not be reused when tests work again.
 
         # Write, check, improve, choose
         plan = self._plan(job.picks, ranked)
@@ -184,7 +184,7 @@ class Runner:
         report.candidates = [c.to_dict() for c in candidates]
         if best:
             report.chosen, report.patch = best.index, best.diff
-        return written and tests_work and (evidence is None or evidence.complete)
+        return written and (evidence is None or evidence.complete)
 
     def _ask(self, prompt: str, report: Report, temperature: float = 0.0, first: int = 0) -> Answer:
         answer = self.model.ask(prompt, prompts.SYSTEM, self.config.max_tokens, temperature, first)
@@ -272,7 +272,7 @@ class Runner:
             return
         job.report.notes.append("Every patch failed the first test for the issue. The model found it wrong and corrected it.")
         for candidate in candidates:
-            candidate.fixes_issue, candidate.issue_failures = None, []
+            candidate.fixes_issue, candidate.issue_failures, candidate.issue_output = None, [], ""
         evidence.check(candidates)
 
     # Write

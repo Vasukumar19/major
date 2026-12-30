@@ -1,6 +1,7 @@
 """Keep every model answer on disk, so a continued run does not pay for the same question twice."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -30,7 +31,7 @@ class SavedAnswers:
     def ask(self, prompt: str, system: str = "", max_tokens: int = 2048, temperature: float = 0.0, first: int = 0) -> Answer:
         question = json.dumps([self.name, system, prompt, max_tokens, temperature, first])
         path = self.folder / f"{hashlib.sha256(question.encode()).hexdigest()[:32]}.json"
-        if path.is_file():
+        with contextlib.suppress(FileNotFoundError, ValueError):  # A crash of the computer can leave an empty file.
             return Answer(**json.loads(path.read_text("utf-8")))
         answer = self.model.ask(prompt, system, max_tokens, temperature, first)
         path.parent.mkdir(parents=True, exist_ok=True)

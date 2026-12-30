@@ -15,9 +15,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from .snapshot import is_virtual_env
+
 _PYTEST = ["-m", "pytest", "-q", "-rap", "--tb=short", "-p", "no:cacheprovider", "--continue-on-collection-errors"]
 _QUIET = "--show-capture=no"  # What the tests print would drown their errors.
 _ADDRESS = re.compile(r"\b0x[0-9a-f]{6,}\b")  # Differs in every run. Masked, the same question to a model stays the same.
+_RUN_TIME = re.compile(r" in \d+\.\d+ ?s(econds)?\b")  # The same.
 
 
 class CheckError(RuntimeError):
@@ -54,9 +57,9 @@ class TestRun:
             return "The tests did not finish in time."
         before, _, after = self.output.rpartition("short test summary info")
         text = before if re.search(" (FAILURES|ERRORS) =", before) else after  # Old versions of pytest print the summary first.
-        start = max(text.find(" FAILURES "), text.find(" ERRORS "))
-        text = re.split(r"^=+ warnings summary ", text[max(start, 0):], maxsplit=1, flags=re.M)[0]
-        return _ADDRESS.sub("0x...", text.strip("= \n"))[-limit:]
+        start = max((header.start() for header in re.finditer(r"^=+ (FAILURES|ERRORS) =", text, re.M)), default=0)
+        text = re.split(r"^=+ warnings summary ", text[start:], maxsplit=1, flags=re.M)[0]
+        return _RUN_TIME.sub("", _ADDRESS.sub("0x...", text.strip("= \n")))[-limit:]
 
 
 class TestRunner(Protocol):
@@ -71,7 +74,9 @@ def parse_run(output: str, exit_code: int | None, timed_out: bool = False) -> Te
     summary = output.rpartition("short test summary info")[2] if "short test summary info" in output else ""
     passed = frozenset(m.strip() for m in re.findall(r"^PASSED (.+)$", summary, re.M))
     failed = frozenset(re.findall(r"^FAIL(?:ED)? (\S+?::[^\s\[]+(?:\[.*?\](?= - |$))?)", summary, re.M))  # Old versions say FAIL.
-    return TestRun(passed, exit_code, output, timed_out, len(re.findall(r"^ERROR ", summary, re.M)), failed)
+    # Before version 5.3, pytest lists a file it cannot load as "FAILED file.py".
+    errors = len(re.findall(r"^(?:ERROR |FAIL(?:ED)? [^\s:]+(?: - |$))", summary, re.M))
+    return TestRun(passed, exit_code, output, timed_out, errors, failed)
 
 
 class DockerTestRunner:
@@ -160,12 +165,14 @@ class LocalTestRunner:
         copy = Path(folder, "repo")
         try:
             # Links are copied as plain files, so nothing here can write through to the original.
-            shutil.copytree(self.repo_dir, copy, ignore=shutil.ignore_patterns(".git"), ignore_dangling_symlinks=True)
+            shutil.copytree(self.repo_dir, copy, ignore=_not_needed, ignore_dangling_symlinks=True)
             for path, text in changes.items():
                 target = copy / _inside(path)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(text.encode("utf-8", "surrogateescape"))
-            env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+            # The copy comes first: after "pip install -e" the tests would otherwise use the original code.
+            path = os.pathsep.join(filter(None, [str(copy), str(copy / "src"), os.getenv("PYTHONPATH")]))
+            env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": path}
             try:
                 done = subprocess.run([sys.executable, *_PYTEST, _QUIET, *test_files], cwd=copy,
                                       env=env, capture_output=True, timeout=self.timeout_s)
@@ -174,6 +181,11 @@ class LocalTestRunner:
             return parse_run(_text(done.stdout, done.stderr), done.returncode)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+
+def _not_needed(folder: str, names: list[str]) -> list[str]:
+    """The Git history and virtual environments. Both can be large."""
+    return [name for name in names if name == ".git" or is_virtual_env(Path(folder, name))]
 
 
 def _inside(path: str) -> str:

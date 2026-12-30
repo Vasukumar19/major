@@ -6,7 +6,7 @@ import pytest
 from patchforge import prompts
 from patchforge.edits import Edit, apply_edits, normalized, parse_edits, unified_diff
 from patchforge.finder import Finder, list_units, tokenize
-from patchforge.snapshot import RepoSnapshot, is_source_file, is_test_file
+from patchforge.snapshot import RepoSnapshot
 
 CART = '''import math
 
@@ -131,19 +131,35 @@ def test_tokenize_splits_identifiers():
     ("testing/python/collect.py", False, False), ("docs/test_x.py", False, False), ("conftest.py", False, False),
 ])
 def test_file_kinds(path, source, test):
-    assert (is_source_file(path), is_test_file(path)) == (source, test)
+    snapshot = RepoSnapshot({path: "def test_it(): pass\n"})
+    assert (snapshot.source_paths == [path], snapshot.test_paths == [path]) == (source, test)
+
+
+@pytest.mark.parametrize("settings", [
+    "[pytest]\npython_files = test_*.py unittest_*.py testing/*/*.py\nnorecursedirs = testing/example_scripts 'build[\\/]old'\n",
+    "[tool:pytest]\npython_files =\n    test_*.py\n    unittest_*.py\n    testing/*/*.py\n"
+    "norecursedirs=testing/example_scripts\n    build/old\n\n[flake8]\nexclude = tests\n",
+    '[tool.pytest.ini_options]\npython_files = [\n  "test_*.py", "unittest_*.py",\n  "testing/*/*.py",\n]\n'
+    'norecursedirs = ["testing/example_scripts", "build/old"]\n',
+])
+def test_the_project_itself_says_which_files_are_tests(settings):
+    tests = ["test_a.py", "tests/lint/unittest_b.py", "testing/python/collect.py"]
+    others = ["testing/example_scripts/test_c.py", "build/old/test_d.py", "tests/mail_test.py"]
+    assert RepoSnapshot(dict.fromkeys(tests + others, "def test_it(): pass\n"), settings).test_paths == tests
 
 
 def test_git_and_folder_snapshots_agree_including_odd_bytes(tmp_path):
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg/a.py").write_bytes(b"# caf\xe9\r\nx = 1\r\n")
     (tmp_path / "pkg/empty.py").write_bytes(b"")
+    (tmp_path / "tox.ini").write_bytes(b"[pytest]\r\npython_files = check_*.py\r\n")
     git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false"]
     subprocess.run([*git, "init", "-q"], check=True)
     subprocess.run([*git, "add", "."], check=True)
     subprocess.run([*git, "commit", "-qm", "x"], check=True)
     from_git = RepoSnapshot.from_git(tmp_path, "HEAD")
-    assert from_git.files == RepoSnapshot.from_dir(tmp_path).files
+    assert from_git == RepoSnapshot.from_dir(tmp_path)
+    assert set(from_git.files) == {"pkg/a.py", "pkg/empty.py"} and "check_*.py" in from_git.settings
     assert from_git.files["pkg/a.py"].encode("utf-8", "surrogateescape") == b"# caf\xe9\r\nx = 1\r\n"
 
 
