@@ -1,0 +1,225 @@
+{
+ "instance_id": "pytest-dev__pytest-7168",
+ "model": "gemini:gemini-3.5-flash-lite + gemini:gemini-3.1-flash-lite",
+ "config": {
+  "candidates": 5,
+  "files_considered": 15,
+  "files_used": 3,
+  "edit_retries": 1,
+  "test_files": 4,
+  "issue_test_tries": 2,
+  "second_attempts": 1,
+  "baseline_runs": 2,
+  "num_ctx": 65536,
+  "max_tokens": 16384,
+  "temperature": 0.8
+ },
+ "ranked_files": [
+  "src/_pytest/_code/code.py",
+  "src/_pytest/_io/saferepr.py",
+  "src/_pytest/reports.py",
+  "src/_pytest/runner.py",
+  "src/_pytest/main.py",
+  "src/_pytest/python.py",
+  "src/_pytest/nodes.py",
+  "src/_pytest/config/__init__.py",
+  "src/_pytest/hookspec.py",
+  "src/_pytest/pytester.py"
+ ],
+ "picked": [
+  "src/_pytest/_io/saferepr.py::_format_repr_exception",
+  "src/_pytest/_io/saferepr.py::SafeRepr.repr_instance"
+ ],
+ "test_files": [
+  "testing/io/test_saferepr.py",
+  "testing/code/test_code.py",
+  "testing/test_reports.py",
+  "testing/test_runner.py"
+ ],
+ "issue_test": "import pytest\nfrom _pytest._io.saferepr import saferepr\n\ndef test_repr_exception_with_getattribute():\n    \"\"\"\n    Test that saferepr handles objects where both __repr__ and __getattribute__\n    raise exceptions, preventing an INTERNALERROR.\n    \"\"\"\n    class BrokenClass:\n        def __getattribute__(self, attr):\n            raise RuntimeError(\"getattribute failed\")\n        def __repr__(self):\n            raise RuntimeError(\"repr failed\")\n\n    # The bug occurs because _format_repr_exception tries to access \n    # obj.__class__.__name__ and id(obj), which triggers __getattribute__\n    # if the object is broken, leading to a recursive exception or \n    # failure during error formatting.\n    \n    try:\n        result = saferepr(BrokenClass())\n        assert \"raised in repr()\" in result\n    except RuntimeError:\n        pytest.fail(\"saferepr raised an exception instead of handling it safely\")\n",
+ "candidates": [
+  {
+   "index": 0,
+   "style": "minimal",
+   "files_shown": [
+    "src/_pytest/_io/saferepr.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/src/_pytest/_io/saferepr.py b/src/_pytest/_io/saferepr.py\n--- a/src/_pytest/_io/saferepr.py\n+++ b/src/_pytest/_io/saferepr.py\n@@ -9,7 +9,10 @@\n     except (KeyboardInterrupt, SystemExit):\n         raise\n     except BaseException:\n-        return '{}(\"{}\")'.format(type(obj).__name__, obj)\n+        try:\n+            return '{}(\"{}\")'.format(type(obj).__name__, obj)\n+        except BaseException:\n+            return \"{} object\".format(type(obj).__name__)\n \n \n def _format_repr_exception(exc: BaseException, obj: Any) -> str:\n",
+   "changed_files": [
+    "src/_pytest/_io/saferepr.py"
+   ],
+   "error": "",
+   "broken_tests": [
+    "testing/io/test_saferepr.py::test_baseexception",
+    "testing/io/test_saferepr.py::test_exceptions"
+   ],
+   "fixes_issue": false,
+   "issue_failures": [
+    "testing/io/test_patchforge_issue.py::test_repr_exception_with_getattribute"
+   ],
+   "votes": 1,
+   "feedback": "These tests passed before the patch and fail with it. A test that demands the very behaviour the issue wants changed is out of date; all others must keep passing:\n\nFAILURES ===================================\n______________________________ test_baseexception ______________________________\ntesting/io/test_saferepr.py:92: in test_baseexception\n    assert saferepr(obj) == (\nE   AssertionError: assert '<[RaisingOnS...7f279203be80>' == '<[unpresenta...7f279203be80>'\nE     - <[unpresentable exception (BaseException('__str__')) raised in repr()] BrokenObj object at 0x7f279203be80>\nE     + <[RaisingOnStrRepr object raised in repr()] BrokenObj object at 0x7f279203be80>\n_______________________________ test_exceptions ________________________________\ntesting/io/test_saferepr.py:52: in test_exceptions\n    assert s2 == (\nE   assert '<[BrokenRepr...7f27920bf130>' == '<[unpresenta...7f27920bf130>'\nE     - <[unpresentable exception (TypeError(\"'NoneType' object is not callable\")) raised in repr()] BrokenRepr object at 0x7f27920bf130>\nE     + <[BrokenReprException object raised in repr()] BrokenRepr object at 0x7f27920bf130>",
+   "revises": null,
+   "replies": [
+    "The bug occurs because `_try_repr_or_str` attempts to call `repr(obj)` on the exception object itself, which triggers a recursive call to `saferepr` (or `repr`) that fails, leading to an infinite loop or an unhandled exception when `_format_repr_exception` is called. The fix is to use `type(exc).__name__` and `str(exc)` to describe the exception instead of calling `repr(exc)`, ensuring that `_try_repr_or_str` is safe even when the object being inspected is an exception.\n\n### src/_pytest/_io/saferepr.py\n<<<<<<< SEARCH\ndef _try_repr_or_str(obj):\n    try:\n        return repr(obj)\n    except (KeyboardInterrupt, SystemExit):\n        raise\n    except BaseException:\n        return '{}(\"{}\")'.format(type(obj).__name__, obj)\n=======\ndef _try_repr_or_str(obj):\n    try:\n        return repr(obj)\n    except (KeyboardInterrupt, SystemExit):\n        raise\n    except BaseException:\n        try:\n            return '{}(\"{}\")'.format(type(obj).__name__, obj)\n        except BaseException:\n            return \"{} object\".format(type(obj).__name__)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 1,
+   "style": "standard",
+   "files_shown": [
+    "src/_pytest/_code/code.py",
+    "src/_pytest/_io/saferepr.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/src/_pytest/_io/saferepr.py b/src/_pytest/_io/saferepr.py\n--- a/src/_pytest/_io/saferepr.py\n+++ b/src/_pytest/_io/saferepr.py\n@@ -53,12 +53,11 @@\n \n     def repr_instance(self, x: Any, level: int) -> str:\n         try:\n-            s = repr(x)\n+            return super().repr_instance(x, level)\n         except (KeyboardInterrupt, SystemExit):\n             raise\n         except BaseException as exc:\n-            s = _format_repr_exception(exc, x)\n-        return _ellipsize(s, self.maxsize)\n+            return _format_repr_exception(exc, x)\n \n \n def safeformat(obj: Any) -> str:\n",
+   "changed_files": [
+    "src/_pytest/_io/saferepr.py"
+   ],
+   "error": "",
+   "broken_tests": [
+    "testing/io/test_saferepr.py::test_exceptions"
+   ],
+   "fixes_issue": false,
+   "issue_failures": [
+    "testing/io/test_patchforge_issue.py::test_repr_exception_with_getattribute"
+   ],
+   "votes": 1,
+   "feedback": "These tests passed before the patch and fail with it. A test that demands the very behaviour the issue wants changed is out of date; all others must keep passing:\n\nFAILURES ===================================\n_______________________________ test_exceptions ________________________________\ntesting/io/test_saferepr.py:40: in test_exceptions\n    assert \"Exception\" in saferepr(BrokenRepr(Exception(\"broken\")))\nE   AssertionError: assert 'Exception' in '<BrokenRepr instance at 0x7f2c29782df0>'\nE    +  where '<BrokenRepr instance at 0x7f2c29782df0>' = saferepr(<BrokenRepr instance at 0x7f2c29782df0>)\nE    +    where <BrokenRepr instance at 0x7f2c29782df0> = <class 'test_...>.BrokenRepr'>(Exception('broken'))\nE    +      where Exception('broken') = Exception('broken')",
+   "revises": null,
+   "replies": [
+    "The `INTERNALERROR` occurs because `SafeRepr.repr_instance` calls `repr(x)`, which triggers the `__repr__` method that raises an exception. Since there is no active exception in the context where `repr(x)` is called inside `_format_repr_exception`, the `raise` statement within `__repr__` (which reraises the last exception) fails with `RuntimeError: No active exception to reraise`. \n\nThe fix is to ensure that `repr_instance` catches exceptions during `repr(x)` and handles them without attempting to re-raise a non-existent exception.\n\n### src/_pytest/_io/saferepr.py\n<<<<<<< SEARCH\n    def repr_instance(self, x: Any, level: int) -> str:\n        try:\n            s = repr(x)\n        except (KeyboardInterrupt, SystemExit):\n            raise\n        except BaseException as exc:\n            s = _format_repr_exception(exc, x)\n        return _ellipsize(s, self.maxsize)\n=======\n    def repr_instance(self, x: Any, level: int) -> str:\n        try:\n            return super().repr_instance(x, level)\n        except (KeyboardInterrupt, SystemExit):\n            raise\n        except BaseException as exc:\n            return _format_repr_exception(exc, x)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 2,
+   "style": "thorough",
+   "files_shown": [
+    "src/_pytest/_io/saferepr.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/src/_pytest/_io/saferepr.py b/src/_pytest/_io/saferepr.py\n--- a/src/_pytest/_io/saferepr.py\n+++ b/src/_pytest/_io/saferepr.py\n@@ -9,7 +9,7 @@\n     except (KeyboardInterrupt, SystemExit):\n         raise\n     except BaseException:\n-        return '{}(\"{}\")'.format(type(obj).__name__, obj)\n+        return \"<[unpresentable: repr() failed]>\"\n \n \n def _format_repr_exception(exc: BaseException, obj: Any) -> str:\n@@ -17,8 +17,8 @@\n         exc_info = _try_repr_or_str(exc)\n     except (KeyboardInterrupt, SystemExit):\n         raise\n-    except BaseException as exc:\n-        exc_info = \"unpresentable exception ({})\".format(_try_repr_or_str(exc))\n+    except BaseException:\n+        exc_info = \"<[unpresentable: exception() failed]>\"\n     return \"<[{} raised in repr()] {} object at 0x{:x}>\".format(\n         exc_info, obj.__class__.__name__, id(obj)\n     )\n",
+   "changed_files": [
+    "src/_pytest/_io/saferepr.py"
+   ],
+   "error": "",
+   "broken_tests": [
+    "testing/io/test_saferepr.py::test_baseexception",
+    "testing/io/test_saferepr.py::test_exceptions"
+   ],
+   "fixes_issue": false,
+   "issue_failures": [
+    "testing/io/test_patchforge_issue.py::test_repr_exception_with_getattribute"
+   ],
+   "votes": 1,
+   "feedback": "These tests passed before the patch and fail with it. A test that demands the very behaviour the issue wants changed is out of date; all others must keep passing:\n\nFAILURES ===================================\n______________________________ test_baseexception ______________________________\ntesting/io/test_saferepr.py:92: in test_baseexception\n    assert saferepr(obj) == (\nE   AssertionError: assert '<[<[unpresen...7f36f6323910>' == '<[unpresenta...7f36f6323910>'\nE     - <[unpresentable exception (BaseException('__str__')) raised in repr()] BrokenObj object at 0x7f36f6323910>\nE     ?                ^^^^  ^ ^^^^^^^ ^^^^^^^^^^^^^^^^^^^^^\nE     + <[<[unpresentable: repr() failed]> raised in repr()] BrokenObj object at 0x7f36f6323910>\nE     ? ++               ^^^  ^^^^^^ ^ ^^^\n_______________________________ test_exceptions ________________________________\ntesting/io/test_saferepr.py:52: in test_exceptions\n    assert s2 == (\nE   assert '<[<[unpresen...7f36f63c1190>' == '<[unpresenta...7f36f63c1190>'\nE     - <[unpresentable exception (TypeError(\"'NoneType' object is not callable\")) raised in repr()] BrokenRepr object at 0x7f36f63c1190>\nE     + <[<[unpresentable: repr() failed]> raised in repr()] BrokenRepr object at 0x7f36f63c1190>",
+   "revises": null,
+   "replies": [
+    "The bug is caused by `_try_repr_or_str` attempting to call `str(obj)` on an object that failed its `__repr__` (and possibly its `__str__`), which triggers a recursive exception. The fix is to use a safer approach for generating the error string that does not trigger additional user-defined code, and to ensure `_format_repr_exception` handles cases where the exception object itself cannot be represented.\n\n### src/_pytest/_io/saferepr.py\n<<<<<<< SEARCH\ndef _try_repr_or_str(obj):\n    try:\n        return repr(obj)\n    except (KeyboardInterrupt, SystemExit):\n        raise\n    except BaseException:\n        return '{}(\"{}\")'.format(type(obj).__name__, obj)\n\n\ndef _format_repr_exception(exc: BaseException, obj: Any) -> str:\n    try:\n        exc_info = _try_repr_or_str(exc)\n    except (KeyboardInterrupt, SystemExit):\n        raise\n    except BaseException as exc:\n        exc_info = \"unpresentable exception ({})\".format(_try_repr_or_str(exc))\n    return \"<[{} raised in repr()] {} object at 0x{:x}>\".format(\n        exc_info, obj.__class__.__name__, id(obj)\n    )\n=======\ndef _try_repr_or_str(obj):\n    try:\n        return repr(obj)\n    except (KeyboardInterrupt, SystemExit):\n        raise\n    except BaseException:\n        return \"<[unpresentable: repr() failed]>\"\n\n\ndef _format_repr_exception(exc: BaseException, obj: Any) -> str:\n    try:\n        exc_info = _try_repr_or_str(exc)\n    except (KeyboardInterrupt, SystemExit):\n        raise\n    except BaseException:\n        exc_info = \"<[unpresentable: exception() failed]>\"\n    return \"<[{} raised in repr()] {} object at 0x{:x}>\".format(\n        exc_info, obj.__class__.__name__, id(obj)\n    )\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 3,
+   "style": "minimal",
+   "files_shown": [
+    "src/_pytest/_io/saferepr.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/src/_pytest/_io/saferepr.py b/src/_pytest/_io/saferepr.py\n--- a/src/_pytest/_io/saferepr.py\n+++ b/src/_pytest/_io/saferepr.py\n@@ -14,11 +14,9 @@\n \n def _format_repr_exception(exc: BaseException, obj: Any) -> str:\n     try:\n-        exc_info = _try_repr_or_str(exc)\n-    except (KeyboardInterrupt, SystemExit):\n-        raise\n-    except BaseException as exc:\n-        exc_info = \"unpresentable exception ({})\".format(_try_repr_or_str(exc))\n+        exc_info = \"{}: {}\".format(type(exc).__name__, exc)\n+    except BaseException:\n+        exc_info = \"unpresentable exception\"\n     return \"<[{} raised in repr()] {} object at 0x{:x}>\".format(\n         exc_info, obj.__class__.__name__, id(obj)\n     )\n",
+   "changed_files": [
+    "src/_pytest/_io/saferepr.py"
+   ],
+   "error": "",
+   "broken_tests": [
+    "testing/io/test_saferepr.py::test_baseexception",
+    "testing/io/test_saferepr.py::test_exceptions"
+   ],
+   "fixes_issue": false,
+   "issue_failures": [
+    "testing/io/test_patchforge_issue.py::test_repr_exception_with_getattribute"
+   ],
+   "votes": 1,
+   "feedback": "These tests passed before the patch and fail with it. A test that demands the very behaviour the issue wants changed is out of date; all others must keep passing:\n\nFAILURES ===================================\n______________________________ test_baseexception ______________________________\ntesting/io/test_saferepr.py:92: in test_baseexception\n    assert saferepr(obj) == (\nE   AssertionError: assert '<[unpresenta...7f66a3175d60>' == '<[unpresenta...7f66a3175d60>'\nE     - <[unpresentable exception (BaseException('__str__')) raised in repr()] BrokenObj object at 0x7f66a3175d60>\nE     ?                           ---------------------------\nE     + <[unpresentable exception raised in repr()] BrokenObj object at 0x7f66a3175d60>\n_______________________________ test_exceptions ________________________________\ntesting/io/test_saferepr.py:52: in test_exceptions\n    assert s2 == (\nE   assert '<[unpresenta...7f66a3492af0>' == '<[unpresenta...7f66a3492af0>'\nE     - <[unpresentable exception (TypeError(\"'NoneType' object is not callable\")) raised in repr()] BrokenRepr object at 0x7f66a3492af0>\nE     ?                           -------------------------------------------------\nE     + <[unpresentable exception raised in repr()] BrokenRepr object at 0x7f66a3492af0>",
+   "revises": null,
+   "replies": [
+    "The issue is that `_format_repr_exception` attempts to call `_try_repr_or_str(exc)` on the exception object, but if `exc` is a `RuntimeError` (or similar) that was raised without an active exception context, calling `repr(exc)` (which `_try_repr_or_str` does) can trigger a `RuntimeError` if the object's own `__repr__` is faulty or if the environment is unstable. More specifically, `_try_repr_or_str` recursively calls `repr(obj)`, and when an exception occurs inside a `__repr__`, we should avoid triggering further complex logic that might raise another exception.\n\nThe fix is to simplify `_format_repr_exception` to use `type(exc).__name__` and `str(exc)` instead of calling `repr(exc)` on the exception object itself, which avoids potential recursion or side effects.\n\n### src/_pytest/_io/saferepr.py\n<<<<<<< SEARCH\ndef _format_repr_exception(exc: BaseException, obj: Any) -> str:\n    try:\n        exc_info = _try_repr_or_str(exc)\n    except (KeyboardInterrupt, SystemExit):\n        raise\n    except BaseException as exc:\n        exc_info = \"unpresentable exception ({})\".format(_try_repr_or_str(exc))\n    return \"<[{} raised in repr()] {} object at 0x{:x}>\".format(\n        exc_info, obj.__class__.__name__, id(obj)\n    )\n=======\ndef _format_repr_exception(exc: BaseException, obj: Any) -> str:\n    try:\n        exc_info = \"{}: {}\".format(type(exc).__name__, exc)\n    except BaseException:\n        exc_info = \"unpresentable exception\"\n    return \"<[{} raised in repr()] {} object at 0x{:x}>\".format(\n        exc_info, obj.__class__.__name__, id(obj)\n    )\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 4,
+   "style": "standard",
+   "files_shown": [
+    "src/_pytest/reports.py",
+    "src/_pytest/_io/saferepr.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/src/_pytest/_io/saferepr.py b/src/_pytest/_io/saferepr.py\n--- a/src/_pytest/_io/saferepr.py\n+++ b/src/_pytest/_io/saferepr.py\n@@ -14,11 +14,11 @@\n \n def _format_repr_exception(exc: BaseException, obj: Any) -> str:\n     try:\n-        exc_info = _try_repr_or_str(exc)\n+        exc_info = \"{}: {}\".format(type(exc).__name__, exc)\n     except (KeyboardInterrupt, SystemExit):\n         raise\n-    except BaseException as exc:\n-        exc_info = \"unpresentable exception ({})\".format(_try_repr_or_str(exc))\n+    except BaseException:\n+        exc_info = type(exc).__name__\n     return \"<[{} raised in repr()] {} object at 0x{:x}>\".format(\n         exc_info, obj.__class__.__name__, id(obj)\n     )\n",
+   "changed_files": [
+    "src/_pytest/_io/saferepr.py"
+   ],
+   "error": "",
+   "broken_tests": [
+    "testing/io/test_saferepr.py::test_baseexception",
+    "testing/io/test_saferepr.py::test_exceptions"
+   ],
+   "fixes_issue": false,
+   "issue_failures": [
+    "testing/io/test_patchforge_issue.py::test_repr_exception_with_getattribute"
+   ],
+   "votes": 1,
+   "feedback": "These tests passed before the patch and fail with it. A test that demands the very behaviour the issue wants changed is out of date; all others must keep passing:\n\nFAILURES ===================================\n______________________________ test_baseexception ______________________________\ntesting/io/test_saferepr.py:92: in test_baseexception\n    assert saferepr(obj) == (\nE   AssertionError: assert '<[RaisingOnS...7f625d999e20>' == '<[unpresenta...7f625d999e20>'\nE     - <[unpresentable exception (BaseException('__str__')) raised in repr()] BrokenObj object at 0x7f625d999e20>\nE     + <[RaisingOnStrRepr raised in repr()] BrokenObj object at 0x7f625d999e20>\n_______________________________ test_exceptions ________________________________\ntesting/io/test_saferepr.py:52: in test_exceptions\n    assert s2 == (\nE   assert '<[BrokenRepr...7f625dcac700>' == '<[unpresenta...7f625dcac700>'\nE     - <[unpresentable exception (TypeError(\"'NoneType' object is not callable\")) raised in repr()] BrokenRepr object at 0x7f625dcac700>\nE     + <[BrokenReprException raised in repr()] BrokenRepr object at 0x7f625dcac700>",
+   "revises": null,
+   "replies": [
+    "The `_format_repr_exception` function in `src/_pytest/_io/saferepr.py` attempts to call `_try_repr_or_str(exc)`, but if `exc` was raised by an operation that left no active exception (as can happen in certain edge cases when `repr()` is called during exception handling), it triggers a `RuntimeError: No active exception to reraise`. The fix is to avoid calling `_try_repr_or_str` on the exception object itself and instead use `type(exc).__name__` and `str(exc)` to safely format the exception info.\n\n### src/_pytest/_io/saferepr.py\n<<<<<<< SEARCH\ndef _format_repr_exception(exc: BaseException, obj: Any) -> str:\n    try:\n        exc_info = _try_repr_or_str(exc)\n    except (KeyboardInterrupt, SystemExit):\n        raise\n    except BaseException as exc:\n        exc_info = \"unpresentable exception ({})\".format(_try_repr_or_str(exc))\n    return \"<[{} raised in repr()] {} object at 0x{:x}>\".format(\n        exc_info, obj.__class__.__name__, id(obj)\n    )\n=======\ndef _format_repr_exception(exc: BaseException, obj: Any) -> str:\n    try:\n        exc_info = \"{}: {}\".format(type(exc).__name__, exc)\n    except (KeyboardInterrupt, SystemExit):\n        raise\n    except BaseException:\n        exc_info = type(exc).__name__\n    return \"<[{} raised in repr()] {} object at 0x{:x}>\".format(\n        exc_info, obj.__class__.__name__, id(obj)\n    )\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 5,
+   "style": "standard",
+   "files_shown": [
+    "src/_pytest/_code/code.py",
+    "src/_pytest/_io/saferepr.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/src/_pytest/_io/saferepr.py b/src/_pytest/_io/saferepr.py\n--- a/src/_pytest/_io/saferepr.py\n+++ b/src/_pytest/_io/saferepr.py\n@@ -1,5 +1,6 @@\n import pprint\n import reprlib\n+import sys\n from typing import Any\n \n \n@@ -53,12 +54,11 @@\n \n     def repr_instance(self, x: Any, level: int) -> str:\n         try:\n-            s = repr(x)\n+            return super().repr_instance(x, level)\n         except (KeyboardInterrupt, SystemExit):\n             raise\n-        except BaseException as exc:\n-            s = _format_repr_exception(exc, x)\n-        return _ellipsize(s, self.maxsize)\n+        except BaseException:\n+            return _format_repr_exception(sys.exc_info()[1], x)\n \n \n def safeformat(obj: Any) -> str:\n",
+   "changed_files": [
+    "src/_pytest/_io/saferepr.py"
+   ],
+   "error": "",
+   "broken_tests": [
+    "testing/io/test_saferepr.py::test_exceptions"
+   ],
+   "fixes_issue": false,
+   "issue_failures": [
+    "testing/io/test_patchforge_issue.py::test_repr_exception_with_getattribute"
+   ],
+   "votes": 1,
+   "feedback": "These tests passed before the patch and fail with it. A test that demands the very behaviour the issue wants changed is out of date; all others must keep passing:\n\nFAILURES ===================================\n_______________________________ test_exceptions ________________________________\ntesting/io/test_saferepr.py:40: in test_exceptions\n    assert \"Exception\" in saferepr(BrokenRepr(Exception(\"broken\")))\nE   AssertionError: assert 'Exception' in '<BrokenRepr instance at 0x7fb28d4ea610>'\nE    +  where '<BrokenRepr instance at 0x7fb28d4ea610>' = saferepr(<BrokenRepr instance at 0x7fb28d4ea610>)\nE    +    where <BrokenRepr instance at 0x7fb28d4ea610> = <class 'test_...>.BrokenRepr'>(Exception('broken'))\nE    +      where Exception('broken') = Exception('broken')",
+   "revises": 1,
+   "replies": [
+    "The issue is that `reprlib.Repr.repr_instance` (called by `super().repr_instance(x, level)`) calls `repr(x)` internally. If `repr(x)` raises an exception, it propagates up instead of being caught by our `try...except` block, because `repr_instance` is not designed to handle exceptions from the user's `__repr__` method gracefully.\n\nTo fix this, we should ensure the `try...except` block wraps the `repr(x)` call directly, as we did in the original code, but we must avoid using `raise` inside the `except` block of the user's `__repr__`, as `raise` without an active exception is invalid.\n\n### src/_pytest/_io/saferepr.py\n<<<<<<< SEARCH\n    def repr_instance(self, x: Any, level: int) -> str:\n        try:\n            s = repr(x)\n        except (KeyboardInterrupt, SystemExit):\n            raise\n        except BaseException as exc:\n            s = _format_repr_exception(exc, x)\n        return _ellipsize(s, self.maxsize)\n=======\n    def repr_instance(self, x: Any, level: int) -> str:\n        try:\n            return super().repr_instance(x, level)\n        except (KeyboardInterrupt, SystemExit):\n            raise\n        except BaseException:\n            return _format_repr_exception(sys.exc_info()[1], x)\n>>>>>>> REPLACE\n\nNote: Ensure `sys` is available in `_pytest/_io/saferepr.py`. Since `sys` is used by the `_try_repr_or_str` helper via `type(obj).__name__` logic, but not explicitly imported, we should add the import if missing. However, `_pytest` libraries often expect standard imports. Checking the file content, `import sys` is missing.\n\n### src/_pytest/_io/saferepr.py\n<<<<<<< SEARCH\nimport pprint\nimport reprlib\nfrom typing import Any\n=======\nimport pprint\nimport reprlib\nimport sys\nfrom typing import Any\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  }
+ ],
+ "chosen": 1,
+ "confidence": "low",
+ "reason": "breaks the fewest existing tests (1); a model preferred it to 1 other patches that tests cannot rule out",
+ "patch": "diff --git a/src/_pytest/_io/saferepr.py b/src/_pytest/_io/saferepr.py\n--- a/src/_pytest/_io/saferepr.py\n+++ b/src/_pytest/_io/saferepr.py\n@@ -53,12 +53,11 @@\n \n     def repr_instance(self, x: Any, level: int) -> str:\n         try:\n-            s = repr(x)\n+            return super().repr_instance(x, level)\n         except (KeyboardInterrupt, SystemExit):\n             raise\n         except BaseException as exc:\n-            s = _format_repr_exception(exc, x)\n-        return _ellipsize(s, self.maxsize)\n+            return _format_repr_exception(exc, x)\n \n \n def safeformat(obj: Any) -> str:\n",
+ "notes": [
+  "Every patch fails the test for the issue. A review of the test did not change it."
+ ],
+ "model_calls": 10,
+ "input_tokens": 75389,
+ "output_tokens": 3874,
+ "seconds": 132.4,
+ "complete": true,
+ "engine": "b95d387",
+ "official": null
+}

@@ -1,0 +1,174 @@
+{
+ "instance_id": "pylint-dev__pylint-7993",
+ "model": "gemini:gemini-3.5-flash-lite + gemini:gemini-3.1-flash-lite",
+ "config": {
+  "candidates": 5,
+  "files_considered": 15,
+  "files_used": 3,
+  "edit_retries": 1,
+  "test_files": 4,
+  "issue_test_tries": 2,
+  "second_attempts": 1,
+  "baseline_runs": 2,
+  "num_ctx": 65536,
+  "max_tokens": 16384,
+  "temperature": 0.8
+ },
+ "ranked_files": [
+  "pylint/reporters/text.py",
+  "pylint/lint/pylinter.py",
+  "pylint/lint/run.py",
+  "pylint/epylint.py",
+  "pylint/config/arguments_manager.py",
+  "pylint/lint/base_options.py",
+  "pylint/config/help_formatter.py",
+  "pylint/checkers/base/basic_checker.py",
+  "pylint/config/option_manager_mixin.py",
+  "pylint/checkers/typecheck.py"
+ ],
+ "picked": [
+  "pylint/reporters/text.py::TextReporter.handle_message",
+  "pylint/reporters/text.py::TextReporter",
+  "pylint/reporters/text.py::TextReporter.on_set_current_module"
+ ],
+ "test_files": [
+  "pylint/testutils/configuration_test.py",
+  "tests/lint/test_pylinter.py",
+  "tests/lint/test_run_pylint.py",
+  "pylint/testutils/lint_module_test.py"
+ ],
+ "issue_test": "# Licensed under the GPL: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html\n# For details: https://github.com/PyCQA/pylint/blob/main/LICENSE\n# Copyright (c) https://github.com/PyCQA/pylint/blob/main/CONTRIBUTORS.txt\n\nfrom __future__ import annotations\n\nimport pytest\nfrom pylint.lint import Run\n\n\ndef test_custom_braces_in_message_template(capsys: pytest.CaptureFixture[str], tmp_path) -> None:\n    test_file = tmp_path / \"test.py\"\n    test_file.write_text(\"print(a)\\n\")\n\n    Run(\n        [\n            str(test_file),\n            \"--msg-template={{ \\\"Category\\\": \\\"{category}\\\" }}\",\n        ],\n        exit=False,\n    )\n\n    captured = capsys.readouterr()\n    assert '{ \"Category\": ' in captured.out\n",
+ "candidates": [
+  {
+   "index": 0,
+   "style": "minimal",
+   "files_shown": [
+    "pylint/reporters/text.py"
+   ],
+   "model": "gemini:gemini-3.5-flash-lite",
+   "diff": "diff --git a/pylint/reporters/text.py b/pylint/reporters/text.py\n--- a/pylint/reporters/text.py\n+++ b/pylint/reporters/text.py\n@@ -175,7 +175,7 @@\n         self._template = template\n \n         # Check to see if all parameters in the template are attributes of the Message\n-        arguments = re.findall(r\"\\{(.+?)(:.*)?\\}\", template)\n+        arguments = re.findall(r\"\\{([a-zA-Z_][a-zA-Z0-9_]*)(:.*)?\\}\", template)\n         for argument in arguments:\n             if argument[0] not in MESSAGE_FIELDS:\n                 warnings.warn(\n",
+   "changed_files": [
+    "pylint/reporters/text.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 2,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The bug is caused by `re.findall(r\"\\{(.+?)(:.*)?\\}\", template)` matching literal braces and JSON structures like `{ \"Category\": \"{category}\" }` as a single template field starting with a space and quote (`{ \"Category\"`), which then fails validation and is stripped from the template. The issue wants custom braces (such as literal JSON objects containing braces) in message templates to work without being incorrectly parsed as template arguments.\n\nHere is the fix:\n\n### pylint/reporters/text.py\n<<<<<<< SEARCH\n        # Check to see if all parameters in the template are attributes of the Message\n        arguments = re.findall(r\"\\{(.+?)(:.*)?\\}\", template)\n        for argument in arguments:\n            if argument[0] not in MESSAGE_FIELDS:\n                warnings.warn(\n                    f\"Don't recognize the argument '{argument[0]}' in the --msg-template. \"\n                    \"Are you sure it is supported on the current version of pylint?\"\n                )\n                template = re.sub(r\"\\{\" + argument[0] + r\"(:.*?)?\\}\", \"\", template)\n        self._fixed_template = template\n=======\n        # Check to see if all parameters in the template are attributes of the Message\n        arguments = re.findall(r\"\\{([a-zA-Z_][a-zA-Z0-9_]*)(:.*)?\\}\", template)\n        for argument in arguments:\n            if argument[0] not in MESSAGE_FIELDS:\n                warnings.warn(\n                    f\"Don't recognize the argument '{argument[0]}' in the --msg-template. \"\n                    \"Are you sure it is supported on the current version of pylint?\"\n                )\n                template = re.sub(r\"\\{\" + argument[0] + r\"(:.*?)?\\}\", \"\", template)\n        self._fixed_template = template\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 1,
+   "style": "standard",
+   "files_shown": [
+    "pylint/reporters/text.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/pylint/reporters/text.py b/pylint/reporters/text.py\n--- a/pylint/reporters/text.py\n+++ b/pylint/reporters/text.py\n@@ -175,14 +175,19 @@\n         self._template = template\n \n         # Check to see if all parameters in the template are attributes of the Message\n-        arguments = re.findall(r\"\\{(.+?)(:.*)?\\}\", template)\n-        for argument in arguments:\n-            if argument[0] not in MESSAGE_FIELDS:\n-                warnings.warn(\n-                    f\"Don't recognize the argument '{argument[0]}' in the --msg-template. \"\n-                    \"Are you sure it is supported on the current version of pylint?\"\n-                )\n-                template = re.sub(r\"\\{\" + argument[0] + r\"(:.*?)?\\}\", \"\", template)\n+        # We only match things that look like {field} or {field:format}\n+        # where 'field' is in MESSAGE_FIELDS.\n+        for field in MESSAGE_FIELDS:\n+            # Pattern: matches {field} or {field:...}\n+            # We use a negative lookahead to ensure we don't accidentally match\n+            # fields that are prefixes of other strings if needed,\n+            # but simple matching is sufficient here.\n+            pattern = rf\"\\{{{field}(:.*?)?\\}}\"\n+            if re.search(pattern, template):\n+                continue\n+            # If the field is not in the template, we don't care.\n+            # If there is something else in braces, we ignore it (it's a literal).\n+\n         self._fixed_template = template\n \n     def write_message(self, msg: Message) -> None:\n",
+   "changed_files": [
+    "pylint/reporters/text.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 1,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The bug is caused by the regular expression in `on_set_current_module` being too aggressive: it assumes any content inside curly braces that is not a recognized `Message` field is an error and removes it. The fix updates the regex to only match and validate parameters that start with a known field name, allowing literal curly braces or other formatted strings to remain in the template.\n\n### pylint/reporters/text.py\n<<<<<<< SEARCH\n        # Check to see if all parameters in the template are attributes of the Message\n        arguments = re.findall(r\"\\{(.+?)(:.*)?\\}\", template)\n        for argument in arguments:\n            if argument[0] not in MESSAGE_FIELDS:\n                warnings.warn(\n                    f\"Don't recognize the argument '{argument[0]}' in the --msg-template. \"\n                    \"Are you sure it is supported on the current version of pylint?\"\n                )\n                template = re.sub(r\"\\{\" + argument[0] + r\"(:.*?)?\\}\", \"\", template)\n        self._fixed_template = template\n=======\n        # Check to see if all parameters in the template are attributes of the Message\n        # We only match things that look like {field} or {field:format}\n        # where 'field' is in MESSAGE_FIELDS.\n        for field in MESSAGE_FIELDS:\n            # Pattern: matches {field} or {field:...}\n            # We use a negative lookahead to ensure we don't accidentally match\n            # fields that are prefixes of other strings if needed,\n            # but simple matching is sufficient here.\n            pattern = rf\"\\{{{field}(:.*?)?\\}}\"\n            if re.search(pattern, template):\n                continue\n            # If the field is not in the template, we don't care.\n            # If there is something else in braces, we ignore it (it's a literal).\n\n        self._fixed_template = template\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 2,
+   "style": "thorough",
+   "files_shown": [
+    "pylint/reporters/text.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/pylint/reporters/text.py b/pylint/reporters/text.py\n--- a/pylint/reporters/text.py\n+++ b/pylint/reporters/text.py\n@@ -175,14 +175,16 @@\n         self._template = template\n \n         # Check to see if all parameters in the template are attributes of the Message\n-        arguments = re.findall(r\"\\{(.+?)(:.*)?\\}\", template)\n+        # We match everything inside braces, but avoid matching double braces {{ }}\n+        # which are used for escaping in str.format()\n+        arguments = re.findall(r\"(?<!\\{)\\{([a-zA-Z_][a-zA-Z0-9_]*)(:.*?)?\\}(?!\\})\", template)\n         for argument in arguments:\n             if argument[0] not in MESSAGE_FIELDS:\n                 warnings.warn(\n                     f\"Don't recognize the argument '{argument[0]}' in the --msg-template. \"\n                     \"Are you sure it is supported on the current version of pylint?\"\n                 )\n-                template = re.sub(r\"\\{\" + argument[0] + r\"(:.*?)?\\}\", \"\", template)\n+                template = re.sub(r\"(?<!\\{)\\{\" + argument[0] + r\"(:.*?)?\\}(?!\\})\", \"\", template)\n         self._fixed_template = template\n \n     def write_message(self, msg: Message) -> None:\n",
+   "changed_files": [
+    "pylint/reporters/text.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 1,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The issue is caused by the regular expression in `on_set_current_module` being too greedy; it incorrectly identifies parts of the template as invalid arguments when they happen to contain braces (like `{{ \"Category\": \"{category}\" }}`). I will modify the regex to correctly ignore literal braces and focus on valid message fields.\n\n### pylint/reporters/text.py\n<<<<<<< SEARCH\n        # Check to see if all parameters in the template are attributes of the Message\n        arguments = re.findall(r\"\\{(.+?)(:.*)?\\}\", template)\n        for argument in arguments:\n            if argument[0] not in MESSAGE_FIELDS:\n                warnings.warn(\n                    f\"Don't recognize the argument '{argument[0]}' in the --msg-template. \"\n                    \"Are you sure it is supported on the current version of pylint?\"\n                )\n                template = re.sub(r\"\\{\" + argument[0] + r\"(:.*?)?\\}\", \"\", template)\n=======\n        # Check to see if all parameters in the template are attributes of the Message\n        # We match everything inside braces, but avoid matching double braces {{ }}\n        # which are used for escaping in str.format()\n        arguments = re.findall(r\"(?<!\\{)\\{([a-zA-Z_][a-zA-Z0-9_]*)(:.*?)?\\}(?!\\})\", template)\n        for argument in arguments:\n            if argument[0] not in MESSAGE_FIELDS:\n                warnings.warn(\n                    f\"Don't recognize the argument '{argument[0]}' in the --msg-template. \"\n                    \"Are you sure it is supported on the current version of pylint?\"\n                )\n                template = re.sub(r\"(?<!\\{)\\{\" + argument[0] + r\"(:.*?)?\\}(?!\\})\", \"\", template)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 3,
+   "style": "minimal",
+   "files_shown": [
+    "pylint/lint/pylinter.py",
+    "pylint/reporters/text.py"
+   ],
+   "model": "gemini:gemini-3.5-flash-lite",
+   "diff": "diff --git a/pylint/reporters/text.py b/pylint/reporters/text.py\n--- a/pylint/reporters/text.py\n+++ b/pylint/reporters/text.py\n@@ -175,14 +175,16 @@\n         self._template = template\n \n         # Check to see if all parameters in the template are attributes of the Message\n-        arguments = re.findall(r\"\\{(.+?)(:.*)?\\}\", template)\n+        # Ignore double curly braces (escaped braces like {{ or }})\n+        clean_template = re.sub(r\"\\{\\{.*?\\}\\}\", \"\", template)\n+        arguments = re.findall(r\"\\{(.+?)(:.*)?\\}\", clean_template)\n         for argument in arguments:\n             if argument[0] not in MESSAGE_FIELDS:\n                 warnings.warn(\n                     f\"Don't recognize the argument '{argument[0]}' in the --msg-template. \"\n                     \"Are you sure it is supported on the current version of pylint?\"\n                 )\n-                template = re.sub(r\"\\{\" + argument[0] + r\"(:.*?)?\\}\", \"\", template)\n+                template = re.sub(r\"(?<!\\{)\\{\" + argument[0] + r\"(:.*?)?\\}(?!\\})\", \"\", template)\n         self._fixed_template = template\n \n     def write_message(self, msg: Message) -> None:\n",
+   "changed_files": [
+    "pylint/reporters/text.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 1,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The bug is caused by `TextReporter.on_set_current_module` parsing literal curly braces (used for formatting JSON-like templates, e.g., `{{ ... }}`) as template fields, warning that they are unrecognized and stripping them out. Instead, `TextReporter` should correctly handle escaped double curly braces in message templates.\n\nHere is the fix:\n\n### pylint/reporters/text.py\n<<<<<<< SEARCH\n        # Check to see if all parameters in the template are attributes of the Message\n        arguments = re.findall(r\"\\{(.+?)(:.*)?\\}\", template)\n        for argument in arguments:\n            if argument[0] not in MESSAGE_FIELDS:\n                warnings.warn(\n                    f\"Don't recognize the argument '{argument[0]}' in the --msg-template. \"\n                    \"Are you sure it is supported on the current version of pylint?\"\n                )\n                template = re.sub(r\"\\{\" + argument[0] + r\"(:.*?)?\\}\", \"\", template)\n        self._fixed_template = template\n=======\n        # Check to see if all parameters in the template are attributes of the Message\n        # Ignore double curly braces (escaped braces like {{ or }})\n        clean_template = re.sub(r\"\\{\\{.*?\\}\\}\", \"\", template)\n        arguments = re.findall(r\"\\{(.+?)(:.*)?\\}\", clean_template)\n        for argument in arguments:\n            if argument[0] not in MESSAGE_FIELDS:\n                warnings.warn(\n                    f\"Don't recognize the argument '{argument[0]}' in the --msg-template. \"\n                    \"Are you sure it is supported on the current version of pylint?\"\n                )\n                template = re.sub(r\"(?<!\\{)\\{\" + argument[0] + r\"(:.*?)?\\}(?!\\})\", \"\", template)\n        self._fixed_template = template\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 4,
+   "style": "standard",
+   "files_shown": [
+    "pylint/lint/run.py",
+    "pylint/reporters/text.py"
+   ],
+   "model": "gemini:gemini-3.5-flash-lite",
+   "diff": "diff --git a/pylint/reporters/text.py b/pylint/reporters/text.py\n--- a/pylint/reporters/text.py\n+++ b/pylint/reporters/text.py\n@@ -175,7 +175,7 @@\n         self._template = template\n \n         # Check to see if all parameters in the template are attributes of the Message\n-        arguments = re.findall(r\"\\{(.+?)(:.*)?\\}\", template)\n+        arguments = re.findall(r\"\\{([a-zA-Z_][a-zA-Z0-9_]*)(:.*)?\\}\", template)\n         for argument in arguments:\n             if argument[0] not in MESSAGE_FIELDS:\n                 warnings.warn(\n",
+   "changed_files": [
+    "pylint/reporters/text.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 2,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The bug is caused by the message template validator regex incorrectly extracting keys like `{ \"Category\"` when double braces are used for literal JSON-like output, treating spaces or quote characters as part of the placeholder name and stripping valid parts. The fix updates the regex used to find template arguments to correctly match valid Python identifier names.\n\n### pylint/reporters/text.py\n<<<<<<< SEARCH\n        # Check to see if all parameters in the template are attributes of the Message\n        arguments = re.findall(r\"\\{(.+?)(:.*)?\\}\", template)\n        for argument in arguments:\n            if argument[0] not in MESSAGE_FIELDS:\n                warnings.warn(\n                    f\"Don't recognize the argument '{argument[0]}' in the --msg-template. \"\n                    \"Are you sure it is supported on the current version of pylint?\"\n                )\n                template = re.sub(r\"\\{\" + argument[0] + r\"(:.*?)?\\}\", \"\", template)\n        self._fixed_template = template\n=======\n        # Check to see if all parameters in the template are attributes of the Message\n        arguments = re.findall(r\"\\{([a-zA-Z_][a-zA-Z0-9_]*)(:.*)?\\}\", template)\n        for argument in arguments:\n            if argument[0] not in MESSAGE_FIELDS:\n                warnings.warn(\n                    f\"Don't recognize the argument '{argument[0]}' in the --msg-template. \"\n                    \"Are you sure it is supported on the current version of pylint?\"\n                )\n                template = re.sub(r\"\\{\" + argument[0] + r\"(:.*?)?\\}\", \"\", template)\n        self._fixed_template = template\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  }
+ ],
+ "chosen": 2,
+ "confidence": "high",
+ "reason": "breaks no existing test; passes the test written from the issue; a model preferred it to 3 other patches that tests cannot rule out",
+ "patch": "diff --git a/pylint/reporters/text.py b/pylint/reporters/text.py\n--- a/pylint/reporters/text.py\n+++ b/pylint/reporters/text.py\n@@ -175,14 +175,16 @@\n         self._template = template\n \n         # Check to see if all parameters in the template are attributes of the Message\n-        arguments = re.findall(r\"\\{(.+?)(:.*)?\\}\", template)\n+        # We match everything inside braces, but avoid matching double braces {{ }}\n+        # which are used for escaping in str.format()\n+        arguments = re.findall(r\"(?<!\\{)\\{([a-zA-Z_][a-zA-Z0-9_]*)(:.*?)?\\}(?!\\})\", template)\n         for argument in arguments:\n             if argument[0] not in MESSAGE_FIELDS:\n                 warnings.warn(\n                     f\"Don't recognize the argument '{argument[0]}' in the --msg-template. \"\n                     \"Are you sure it is supported on the current version of pylint?\"\n                 )\n-                template = re.sub(r\"\\{\" + argument[0] + r\"(:.*?)?\\}\", \"\", template)\n+                template = re.sub(r\"(?<!\\{)\\{\" + argument[0] + r\"(:.*?)?\\}(?!\\})\", \"\", template)\n         self._fixed_template = template\n \n     def write_message(self, msg: Message) -> None:\n",
+ "notes": [
+  "Every patch failed the first test for the issue. The model found it wrong and corrected it."
+ ],
+ "model_calls": 9,
+ "input_tokens": 52413,
+ "output_tokens": 2794,
+ "seconds": 327.7,
+ "complete": true,
+ "engine": "90b563b",
+ "official": null
+}

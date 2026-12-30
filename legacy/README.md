@@ -6,7 +6,7 @@
 # PatchForge AI (V1.9)
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](../LICENSE)
 [![SWE-bench Verified](https://img.shields.io/badge/eval-SWE--bench%20Lite-orange.svg)](https://www.swebench.com/)
 [![Tests](https://img.shields.io/badge/tests-332%20passed-brightgreen.svg)](tests/)
 
@@ -166,16 +166,16 @@ To evaluate tasks from the SWE-bench Lite cohort:
 
 ```bash
 # Run a single task through canonical V1.9 orchestrator
-python scripts/run_v05_cohort.py --instances pallets__flask-4992 --mode v1 --model qwen2.5-coder:14b
+python scripts/run_v05_cohort.py --instances pallets__flask-4992 --model qwen2.5-coder:14b
 
 # Run the complete frozen 20-task cohort
-python scripts/run_v05_cohort.py --mode v1 --model qwen2.5-coder:14b
+python scripts/run_v05_cohort.py --model qwen2.5-coder:14b
 
 # Run with comparative baseline engine
-python scripts/run_v05_cohort.py --instances psf__requests-863 --mode baseline
+python scripts/run_v05_cohort.py --instances psf__requests-863 --engine baseline
 ```
 
-Task artifacts (generated patches, trajectories, test logs, and `summary.json`) are automatically persisted to `results/v19_orchestrator/`.
+Task artifacts (generated patches, trajectories, test logs, and `summary.json`) are automatically persisted to `results/v1_orchestrator/`.
 
 ---
 

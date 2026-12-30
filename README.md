@@ -20,6 +20,16 @@ be published here, whatever it is.
 You need Python 3.10+, Git, and Docker for running tests.
 
 ```bash
+python3 -m venv .venv
+```
+
+```bash
+source .venv/bin/activate
+```
+
+(On Windows: `.venv\Scripts\activate`.)
+
+```bash
 pip install -r requirements.txt
 ```
 
@@ -35,7 +45,8 @@ python scripts/run.py --model openrouter:MODEL:free --instance psf__requests-214
 ```
 
 Or fix a bug in your own project. `--run-tests-here` runs its tests, and a test
-the model writes, directly on your computer, so use it only for code you trust:
+the model writes, directly on your computer, so use it only for code you trust.
+First install your project's own requirements in the same environment:
 
 ```bash
 python scripts/run.py --model openrouter:MODEL:free --repo ../my_project --issue bug.txt --run-tests-here
@@ -46,7 +57,7 @@ python scripts/run.py --model openrouter:MODEL:free --repo ../my_project --issue
 - `--cohort --score --resume` runs all 20 benchmark tasks, grades them with the official tests and writes a table to `results/summary.md`. When the free limit is reached, run the same command again the next day: it goes on where it stopped.
 - `--at-once 3` works on three tasks side by side, which saves time when hosted models answer slowly.
 - `--no-tests` works without Docker, but the choice between patches is then much weaker.
-- The patch and everything that led to it are saved in `results/`.
+- The patch and everything that led to it are saved in `results/`. For your own project, the patch is also shown, with the command that applies it. Your files are never changed.
 
 ## How it works
 
@@ -72,7 +83,7 @@ official tests and official results never reach it. More in [docs/DESIGN.md](doc
 
 Both patches were graded afterwards with the official tests, in the official
 Docker images. Neither broke another test. The full reports are in
-[docs/runs/](docs/runs/). An early version of the engine wrote them.
+[docs/runs/](docs/runs/). An early version of the engine wrote them. They do not contain the official result.
 
 - **requests-2148:** the official test for this bug fails before the patch and passes after it. The benchmark lists nine more target tests for this task, but they need the internet and could not be run. An earlier version with a weaker model (Flint 1.1) did not fix this task.
 - **pytest-5692:** the chosen patch writes the time exactly like the example in the issue (`2019-04-22T10:32:27`), but the official test also wants fractions of a second. Another of the five patches has them and passes every official test. The issue does not say which is right, so the engine could not know.

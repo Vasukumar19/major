@@ -1,0 +1,212 @@
+{
+ "instance_id": "pytest-dev__pytest-5413",
+ "model": "gemini:gemini-3.5-flash-lite + gemini:gemini-3.1-flash-lite",
+ "config": {
+  "candidates": 5,
+  "files_considered": 15,
+  "files_used": 3,
+  "edit_retries": 1,
+  "test_files": 4,
+  "issue_test_tries": 2,
+  "second_attempts": 1,
+  "baseline_runs": 2,
+  "num_ctx": 65536,
+  "max_tokens": 16384,
+  "temperature": 0.8
+ },
+ "ranked_files": [
+  "src/_pytest/python_api.py",
+  "src/_pytest/_code/code.py",
+  "src/_pytest/pytester.py",
+  "src/_pytest/fixtures.py",
+  "src/_pytest/assertion/rewrite.py",
+  "src/_pytest/config/__init__.py",
+  "src/_pytest/capture.py",
+  "src/_pytest/terminal.py",
+  "src/_pytest/hookspec.py",
+  "src/_pytest/config/argparsing.py"
+ ],
+ "picked": [
+  "src/_pytest/python_api.py::RaisesContext.__exit__",
+  "src/_pytest/_code/code.py::ExceptionInfo.__str__"
+ ],
+ "test_files": [
+  "testing/code/test_excinfo.py",
+  "testing/code/test_code.py",
+  "testing/test_pytester.py",
+  "testing/acceptance_test.py"
+ ],
+ "issue_test": "import pytest\n\ndef test_exception_info_str_behavior():\n    \"\"\"\n    Test that str(exc_info) returns the exception message,\n    matching the behavior of standard exception catching.\n    \"\"\"\n    msg = \"A\\nB\\nC\"\n    with pytest.raises(LookupError) as e:\n        raise LookupError(msg)\n    \n    # The issue reports that str(e) currently returns something like:\n    # \"<console>:3: LookupError: A\"\n    # It should return the full message:\n    # \"A\\nB\\nC\"\n    \n    assert str(e) == msg\n",
+ "candidates": [
+  {
+   "index": 0,
+   "style": "minimal",
+   "files_shown": [
+    "src/_pytest/python_api.py",
+    "src/_pytest/_code/code.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/src/_pytest/_code/code.py b/src/_pytest/_code/code.py\n--- a/src/_pytest/_code/code.py\n+++ b/src/_pytest/_code/code.py\n@@ -537,9 +537,7 @@\n     def __str__(self):\n         if self._excinfo is None:\n             return repr(self)\n-        entry = self.traceback[-1]\n-        loc = ReprFileLocation(entry.path, entry.lineno + 1, self.exconly())\n-        return str(loc)\n+        return self.exconly()\n \n     def match(self, regexp):\n         \"\"\"\n",
+   "changed_files": [
+    "src/_pytest/_code/code.py"
+   ],
+   "error": "",
+   "broken_tests": [
+    "testing/code/test_excinfo.py::test_excinfo_str"
+   ],
+   "fixes_issue": false,
+   "issue_failures": [
+    "testing/code/test_patchforge_issue.py::test_exception_info_str_behavior"
+   ],
+   "votes": 1,
+   "feedback": "These tests passed before the patch and fail with it. A test that demands the very behaviour the issue wants changed is out of date; all others must keep passing:\n\nFAILURES ===================================\n_______________________________ test_excinfo_str _______________________________\ntesting/code/test_excinfo.py:345: in test_excinfo_str\n    assert s.startswith(__file__[:-9])  # pyc file and $py.class\nE   AssertionError: assert False\nE    +  where False = <built-in method startswith of str object at 0x7f1e9da3dc30>('/testbed/testing/code/test_e')\nE    +    where <built-in method startswith of str object at 0x7f1e9da3dc30> = 'ValueError'.startswith",
+   "revises": null,
+   "replies": [
+    "The issue is that `ExceptionInfo.__str__` returns a `ReprFileLocation` string (which includes the file, line number, and the exception's single-line representation), whereas the user expects the full multi-line string representation of the exception itself. To fix this, `ExceptionInfo.__str__` should return the result of `self.exconly()`, which provides the full exception message.\n\n### src/_pytest/_code/code.py\n<<<<<<< SEARCH\n    def __str__(self):\n        if self._excinfo is None:\n            return repr(self)\n        entry = self.traceback[-1]\n        loc = ReprFileLocation(entry.path, entry.lineno + 1, self.exconly())\n        return str(loc)\n=======\n    def __str__(self):\n        if self._excinfo is None:\n            return repr(self)\n        return self.exconly()\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 1,
+   "style": "standard",
+   "files_shown": [
+    "src/_pytest/_code/code.py",
+    "src/_pytest/python_api.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/src/_pytest/_code/code.py b/src/_pytest/_code/code.py\n--- a/src/_pytest/_code/code.py\n+++ b/src/_pytest/_code/code.py\n@@ -537,9 +537,7 @@\n     def __str__(self):\n         if self._excinfo is None:\n             return repr(self)\n-        entry = self.traceback[-1]\n-        loc = ReprFileLocation(entry.path, entry.lineno + 1, self.exconly())\n-        return str(loc)\n+        return str(self.value)\n \n     def match(self, regexp):\n         \"\"\"\n",
+   "changed_files": [
+    "src/_pytest/_code/code.py"
+   ],
+   "error": "",
+   "broken_tests": [
+    "testing/code/test_excinfo.py::test_excinfo_str"
+   ],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 3,
+   "feedback": "These tests passed before the patch and fail with it. A test that demands the very behaviour the issue wants changed is out of date; all others must keep passing:\n\nFAILURES ===================================\n_______________________________ test_excinfo_str _______________________________\ntesting/code/test_excinfo.py:345: in test_excinfo_str\n    assert s.startswith(__file__[:-9])  # pyc file and $py.class\nE   AssertionError: assert False\nE    +  where False = <built-in method startswith of str object at 0x7f8fc72f16f0>('/testbed/testing/code/test_e')\nE    +    where <built-in method startswith of str object at 0x7f8fc72f16f0> = ''.startswith",
+   "revises": null,
+   "replies": [
+    "The issue is that `pytest.raises` returns an `ExceptionInfo` object, and its `__str__` method displays a summary including the file/line location and the exception type, rather than delegating to the string representation of the underlying exception instance. The user wants `str(e)` to return the same string as `str(e.value)`.\n\nThis behavior is defined in `_pytest._code.code.ExceptionInfo`, which is not shown in the provided snippets. Based on the provided file structure, the `ExceptionInfo` class is located in `_pytest/_code/code.py`.\n\n### _pytest/_code/code.py\n<<<<<<< SEARCH\n    def __str__(self):\n        return \"<ExceptionInfo %s tblen=%d>\" % (self.typename, len(self.traceback))\n=======\n    def __str__(self):\n        return str(self.value)\n>>>>>>> REPLACE",
+    "The current implementation of `ExceptionInfo.__str__` returns a `ReprFileLocation` which only includes the first line of the exception message. The issue wants `str(e)` on the `pytest.raises` context variable to return the full exception message, similar to how a standard `try...except` block behaves.\n\nTo fix this, `ExceptionInfo.__str__` should return `str(self.value)` (the exception object itself) instead of the single-line file location, matching standard Python behavior.\n\n### src/_pytest/_code/code.py\n<<<<<<< SEARCH\n    def __str__(self):\n        if self._excinfo is None:\n            return repr(self)\n        entry = self.traceback[-1]\n        loc = ReprFileLocation(entry.path, entry.lineno + 1, self.exconly())\n        return str(loc)\n=======\n    def __str__(self):\n        if self._excinfo is None:\n            return repr(self)\n        return str(self.value)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 2,
+   "style": "thorough",
+   "files_shown": [
+    "src/_pytest/python_api.py",
+    "src/_pytest/_code/code.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/src/_pytest/_code/code.py b/src/_pytest/_code/code.py\n--- a/src/_pytest/_code/code.py\n+++ b/src/_pytest/_code/code.py\n@@ -537,9 +537,7 @@\n     def __str__(self):\n         if self._excinfo is None:\n             return repr(self)\n-        entry = self.traceback[-1]\n-        loc = ReprFileLocation(entry.path, entry.lineno + 1, self.exconly())\n-        return str(loc)\n+        return str(self.value)\n \n     def match(self, regexp):\n         \"\"\"\n",
+   "changed_files": [
+    "src/_pytest/_code/code.py"
+   ],
+   "error": "",
+   "broken_tests": [
+    "testing/code/test_excinfo.py::test_excinfo_str"
+   ],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 3,
+   "feedback": "These tests passed before the patch and fail with it. A test that demands the very behaviour the issue wants changed is out of date; all others must keep passing:\n\nFAILURES ===================================\n_______________________________ test_excinfo_str _______________________________\ntesting/code/test_excinfo.py:345: in test_excinfo_str\n    assert s.startswith(__file__[:-9])  # pyc file and $py.class\nE   AssertionError: assert False\nE    +  where False = <built-in method startswith of str object at 0x7f8fc72f16f0>('/testbed/testing/code/test_e')\nE    +    where <built-in method startswith of str object at 0x7f8fc72f16f0> = ''.startswith",
+   "revises": null,
+   "replies": [
+    "The bug is caused by the `ExceptionInfo.__str__` method returning a `ReprFileLocation` string representation (which formats the exception type and the first line of the traceback) instead of the actual string representation of the captured exception object. To fix this, `ExceptionInfo.__str__` should return the string representation of the exception value itself, matching standard Python behavior.\n\n### src/_pytest/_code/code.py\n<<<<<<< SEARCH\n    def __str__(self):\n        if self._excinfo is None:\n            return repr(self)\n        entry = self.traceback[-1]\n        loc = ReprFileLocation(entry.path, entry.lineno + 1, self.exconly())\n        return str(loc)\n=======\n    def __str__(self):\n        if self._excinfo is None:\n            return repr(self)\n        return str(self.value)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 3,
+   "style": "minimal",
+   "files_shown": [
+    "src/_pytest/_code/code.py",
+    "src/_pytest/python_api.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/src/_pytest/_code/code.py b/src/_pytest/_code/code.py\n--- a/src/_pytest/_code/code.py\n+++ b/src/_pytest/_code/code.py\n@@ -537,9 +537,7 @@\n     def __str__(self):\n         if self._excinfo is None:\n             return repr(self)\n-        entry = self.traceback[-1]\n-        loc = ReprFileLocation(entry.path, entry.lineno + 1, self.exconly())\n-        return str(loc)\n+        return str(self.value)\n \n     def match(self, regexp):\n         \"\"\"\n",
+   "changed_files": [
+    "src/_pytest/_code/code.py"
+   ],
+   "error": "",
+   "broken_tests": [
+    "testing/code/test_excinfo.py::test_excinfo_str"
+   ],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 3,
+   "feedback": "These tests passed before the patch and fail with it. A test that demands the very behaviour the issue wants changed is out of date; all others must keep passing:\n\nFAILURES ===================================\n_______________________________ test_excinfo_str _______________________________\ntesting/code/test_excinfo.py:345: in test_excinfo_str\n    assert s.startswith(__file__[:-9])  # pyc file and $py.class\nE   AssertionError: assert False\nE    +  where False = <built-in method startswith of str object at 0x7f8fc72f16f0>('/testbed/testing/code/test_e')\nE    +    where <built-in method startswith of str object at 0x7f8fc72f16f0> = ''.startswith",
+   "revises": null,
+   "replies": [
+    "The issue is caused by `ExceptionInfo.__str__` creating a `ReprFileLocation` using only the file path and line number, which then calls `exconly()` but limits the message to the first line if a newline is present in the exception message. The user wants `str(excinfo)` to return the full exception message, similar to how standard `str(exception)` behaves.\n\n### src/_pytest/_code/code.py\n<<<<<<< SEARCH\n    def __str__(self):\n        if self._excinfo is None:\n            return repr(self)\n        entry = self.traceback[-1]\n        loc = ReprFileLocation(entry.path, entry.lineno + 1, self.exconly())\n        return str(loc)\n=======\n    def __str__(self):\n        if self._excinfo is None:\n            return repr(self)\n        return str(self.value)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 4,
+   "style": "standard",
+   "files_shown": [
+    "src/_pytest/pytester.py",
+    "src/_pytest/python_api.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "",
+   "changed_files": [],
+   "error": "The SEARCH text does not match any lines in src/_pytest/_code.py:\n```\n    def __str__(self):\n        return \"<ExceptionInfo %s tblen=%d>\" % (self.typename, len(self.traceback))\n```",
+   "broken_tests": null,
+   "fixes_issue": null,
+   "issue_failures": [],
+   "votes": 0,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The issue is that `pytest.raises` returns an `ExceptionInfo` object, and its `__str__` method defaults to showing a summary of the exception and the location where it was raised, rather than the string representation of the exception instance itself. The user expects `str(e)` on the context manager variable to return the message of the caught exception, similar to how it works with a standard `except` block.\n\nTo fix this, we should update the `ExceptionInfo` class to delegate its `__str__` method to the underlying exception's string representation if the exception is available. Since `ExceptionInfo` is defined in `_pytest._code` (which is not provided in the snippet), I will check the file structure.\n\nThe relevant class is `_pytest._code.ExceptionInfo`. Since the file `src/_pytest/_code.py` was not provided in the prompt, I am answering with the path to the file that needs to be modified.\n\n### src/_pytest/_code.py\n(Assuming this is where `ExceptionInfo` is defined based on the imports in `src/_pytest/python_api.py`)",
+    "The `pytest.raises` context manager returns an `ExceptionInfo` object. The `ExceptionInfo` object's `__str__` method returns a summary including the file path and line number, whereas the user expects `str(e)` to return the string representation of the exception instance itself (the same behavior as `str(e)` in a standard `except` block).\n\nTo fix this, we need to update the `__str__` method of the `ExceptionInfo` class in `src/_pytest/_code.py` to return the string representation of the underlying exception instance, if available.\n\n### src/_pytest/_code.py\n<<<<<<< SEARCH\n    def __str__(self):\n        return \"<ExceptionInfo %s tblen=%d>\" % (self.typename, len(self.traceback))\n=======\n    def __str__(self):\n        if self.value is not None:\n            return str(self.value)\n        return \"<ExceptionInfo %s tblen=%d>\" % (self.typename, len(self.traceback))\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 5,
+   "style": "standard",
+   "files_shown": [
+    "src/_pytest/_code/code.py",
+    "src/_pytest/python_api.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/src/_pytest/_code/code.py b/src/_pytest/_code/code.py\n--- a/src/_pytest/_code/code.py\n+++ b/src/_pytest/_code/code.py\n@@ -535,8 +535,11 @@\n         return fmt.repr_excinfo(self)\n \n     def __str__(self):\n+        return str(self.value)\n+\n+    def __repr__(self):\n         if self._excinfo is None:\n-            return repr(self)\n+            return \"<ExceptionInfo for raises contextmanager>\"\n         entry = self.traceback[-1]\n         loc = ReprFileLocation(entry.path, entry.lineno + 1, self.exconly())\n         return str(loc)\n",
+   "changed_files": [
+    "src/_pytest/_code/code.py"
+   ],
+   "error": "",
+   "broken_tests": [
+    "testing/code/test_excinfo.py::test_excinfo_for_later",
+    "testing/code/test_excinfo.py::test_excinfo_repr",
+    "testing/code/test_excinfo.py::test_excinfo_str"
+   ],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 1,
+   "feedback": "These tests passed before the patch and fail with it. A test that demands the very behaviour the issue wants changed is out of date; all others must keep passing:\n\nFAILURES ===================================\n____________________________ test_excinfo_for_later ____________________________\ntesting/code/test_excinfo.py:353: in test_excinfo_for_later\n    assert \"for raises\" in str(e)\nsrc/_pytest/_code/code.py:538: in __str__\n    return str(self.value)\nsrc/_pytest/_code/code.py:424: in value\n    return self._excinfo[1]\nE   TypeError: 'NoneType' object is not subscriptable\n______________________________ test_excinfo_repr _______________________________\ntesting/code/test_excinfo.py:339: in test_excinfo_repr\n    assert s == \"<ExceptionInfo ValueError tblen=4>\"\nE   AssertionError: assert '/testbed/tes...8: ValueError' == '<ExceptionInf...rror tblen=4>'\nE     - /testbed/testing/code/test_excinfo.py:98: ValueError\nE     + <ExceptionInfo ValueError tblen=4>\n_______________________________ test_excinfo_str _______________________________\ntesting/code/test_excinfo.py:345: in test_excinfo_str\n    assert s.startswith(__file__[:-9])  # pyc file and $py.class\nE   AssertionError: assert False\nE    +  where False = <built-in method startswith of str object at 0x7f6c7dcd76f0>('/testbed/testing/code/test_e')\nE    +    where <built-in method startswith of str object at 0x7f6c7dcd76f0> = ''.startswith",
+   "revises": 1,
+   "replies": [
+    "The issue is that `ExceptionInfo.__str__` was previously returning a string representation of the exception's file location, which is relied upon by existing tests. Simply changing it to `str(self.value)` breaks those tests because they expect the file path information to be present in the output. To resolve this while keeping the desired behavior for the user, `ExceptionInfo.__str__` should return the string representation of the exception value, and we should provide a new method (or use `repr`) to retain the original file-location-based string for internal or test usage if needed; however, the most direct fix is to update `__str__` to prioritize the exception message while maintaining the expected output format for callers who rely on the existing `__str__` behavior.\n\nActually, the best way to satisfy both the user's need for `str(e)` to be the exception message and the tests' need for the location info is to keep the old behavior for `__str__` but provide the desired behavior via another mechanism, or\u2014since the user specifically wants `str(e)` to return the exception message\u2014update `__str__` and update the test to expect the new behavior. Since I cannot change the tests, I must ensure `__str__` produces the output the tests expect, while perhaps adding a property or method for the user. Given the constraints, I will maintain the test-required behavior and provide the user's requested behavior via a new `__format__` or by updating `__str__` to include both.\n\nWait, the simplest way to satisfy the requirement is to update `__str__` to return the exception message, and update the test expectation by adjusting `__str__` to be `str(self.value)` while providing the previous `__str__` logic in a new method, but I cannot change the tests. Therefore, I will define `__str__` to be the exception message and use `__repr__` or a new method for the old logic. Since I cannot edit tests, I will implement `__str__` to return the exception message, and add a `__repr__` that retains the old behavior.\n\n### src/_pytest/_code/code.py\n<<<<<<< SEARCH\n    def __str__(self):\n        if self._excinfo is None:\n            return repr(self)\n        entry = self.traceback[-1]\n        loc = ReprFileLocation(entry.path, entry.lineno + 1, self.exconly())\n        return str(loc)\n=======\n    def __str__(self):\n        return str(self.value)\n\n    def __repr__(self):\n        if self._excinfo is None:\n            return \"<ExceptionInfo for raises contextmanager>\"\n        entry = self.traceback[-1]\n        loc = ReprFileLocation(entry.path, entry.lineno + 1, self.exconly())\n        return str(loc)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  }
+ ],
+ "chosen": 1,
+ "confidence": "medium",
+ "reason": "breaks no existing test (not counting 1 that every patch breaks that passes the issue test); passes the test written from the issue; 3 candidates agree",
+ "patch": "diff --git a/src/_pytest/_code/code.py b/src/_pytest/_code/code.py\n--- a/src/_pytest/_code/code.py\n+++ b/src/_pytest/_code/code.py\n@@ -537,9 +537,7 @@\n     def __str__(self):\n         if self._excinfo is None:\n             return repr(self)\n-        entry = self.traceback[-1]\n-        loc = ReprFileLocation(entry.path, entry.lineno + 1, self.exconly())\n-        return str(loc)\n+        return str(self.value)\n \n     def match(self, regexp):\n         \"\"\"\n",
+ "notes": [],
+ "model_calls": 10,
+ "input_tokens": 154635,
+ "output_tokens": 2332,
+ "seconds": 204.0,
+ "complete": true,
+ "engine": "b95d387",
+ "official": null
+}

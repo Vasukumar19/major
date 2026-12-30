@@ -9,7 +9,7 @@ The results are added below as they come in, whatever they are.
 
 - **Tasks:** the 20 in `data/cohort_20.txt`: 8 from pytest, 6 from requests, 3 from
   Flask, 3 from Pylint. The list is older than this engine and was not changed.
-- **One engine:** it stays the same until every task has a result. Each report names its version.
+- **One engine:** version `e37571c`. It stays the same until every task has a result, and each report names it.
 - **One team of free models** for all tasks, in this order: Gemini 4 Helium, 4 Hydrogen,
   3.8 Flash, 3.7 Flash, 3.6 Flash, 3.5 Flash and 3 Flash Preview from Google, Particle-1 from OpenRouter.
 - **One attempt.** When the daily limits of the free services stop the run, it goes on the
@@ -19,10 +19,14 @@ The results are added below as they come in, whatever they are.
 - **"Solved"** means that the official SWE-bench test program says so. A task that this
   computer cannot score, because even the benchmark's own fix fails, is not counted as solved.
 
-The command, repeated every day until all tasks are done:
+The commands. The second one is repeated every day until all tasks are done:
 
 ```bash
-python scripts/run.py --model gemini:gemini-4-helium gemini:gemini-4-hydrogen gemini:gemini-3.8-flash gemini:gemini-3.7-flash gemini:gemini-3.6-flash gemini:gemini-3.5-flash gemini:gemini-3-flash-preview openrouter:particle-ai/particle-1:free --cohort --score --resume --at-once 3 --out docs/runs/cohort
+bash scripts/offline_scoring/setup.sh FOLDER
+```
+
+```bash
+python scripts/run.py --dataset FOLDER/cohort.jsonl --model gemini:gemini-4-helium gemini:gemini-4-hydrogen gemini:gemini-3.8-flash gemini:gemini-3.7-flash gemini:gemini-3.6-flash gemini:gemini-3.5-flash gemini:gemini-3-flash-preview openrouter:particle-ai/particle-1:free --cohort --score --resume --at-once 3 --out docs/runs/cohort
 ```
 
 ## What to keep in mind

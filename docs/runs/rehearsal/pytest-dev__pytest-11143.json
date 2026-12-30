@@ -1,0 +1,170 @@
+{
+ "instance_id": "pytest-dev__pytest-11143",
+ "model": "gemini:gemini-3.5-flash-lite + gemini:gemini-3.1-flash-lite",
+ "config": {
+  "candidates": 5,
+  "files_considered": 15,
+  "files_used": 3,
+  "edit_retries": 1,
+  "test_files": 4,
+  "issue_test_tries": 2,
+  "second_attempts": 1,
+  "baseline_runs": 2,
+  "num_ctx": 65536,
+  "max_tokens": 16384,
+  "temperature": 0.8
+ },
+ "ranked_files": [
+  "src/_pytest/assertion/rewrite.py",
+  "src/_pytest/python.py",
+  "src/_pytest/config/__init__.py",
+  "src/_pytest/pathlib.py",
+  "src/_pytest/runner.py",
+  "src/_pytest/doctest.py",
+  "src/_pytest/pytester.py",
+  "src/_pytest/main.py",
+  "src/_pytest/hookspec.py",
+  "src/_pytest/fixtures.py"
+ ],
+ "picked": [
+  "src/_pytest/assertion/rewrite.py::AssertionRewriter.is_rewrite_disabled"
+ ],
+ "test_files": [
+  "testing/test_assertion.py",
+  "testing/test_python_path.py",
+  "testing/test_config.py",
+  "testing/test_assertrewrite.py"
+ ],
+ "issue_test": "import pytest\nfrom _pytest.pytester import Pytester\n\n\ndef test_rewrite_number_as_first_expression(pytester: Pytester) -> None:\n    pytester.makepyfile(\n        test_number_docstring=\"\"\"\n        123\n        def test_foo():\n            assert True\n        \"\"\"\n    )\n    result = pytester.runpytest()\n    result.assert_outcomes(passed=1)\n",
+ "candidates": [
+  {
+   "index": 0,
+   "style": "minimal",
+   "files_shown": [
+    "src/_pytest/assertion/rewrite.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/src/_pytest/assertion/rewrite.py b/src/_pytest/assertion/rewrite.py\n--- a/src/_pytest/assertion/rewrite.py\n+++ b/src/_pytest/assertion/rewrite.py\n@@ -676,6 +676,7 @@\n                 expect_docstring\n                 and isinstance(item, ast.Expr)\n                 and isinstance(item.value, ast.Constant)\n+                and isinstance(item.value.value, str)\n             ):\n                 doc = item.value.value\n                 if self.is_rewrite_disabled(doc):\n",
+   "changed_files": [
+    "src/_pytest/assertion/rewrite.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 3,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The bug occurs because `AssertionRewriter.is_rewrite_disabled` expects a string, but when a file starts with a number (e.g., `123`), `ast.parse` treats it as an `ast.Expr` containing an `ast.Constant` with an integer value. The code incorrectly assumes that if the first expression is a constant, it must be a string docstring, leading to a `TypeError` when it tries to check for `\"PYTEST_DONT_REWRITE\"` in an integer.\n\nHere is the fix:\n\n### src/_pytest/assertion/rewrite.py\n<<<<<<< SEARCH\n                and isinstance(item, ast.Expr)\n                and isinstance(item.value, ast.Constant)\n            ):\n                doc = item.value.value\n                if self.is_rewrite_disabled(doc):\n                    return\n                expect_docstring = False\n=======\n                and isinstance(item, ast.Expr)\n                and isinstance(item.value, ast.Constant)\n                and isinstance(item.value.value, str)\n            ):\n                doc = item.value.value\n                if self.is_rewrite_disabled(doc):\n                    return\n                expect_docstring = False\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 1,
+   "style": "standard",
+   "files_shown": [
+    "src/_pytest/assertion/rewrite.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/src/_pytest/assertion/rewrite.py b/src/_pytest/assertion/rewrite.py\n--- a/src/_pytest/assertion/rewrite.py\n+++ b/src/_pytest/assertion/rewrite.py\n@@ -676,6 +676,7 @@\n                 expect_docstring\n                 and isinstance(item, ast.Expr)\n                 and isinstance(item.value, ast.Constant)\n+                and isinstance(item.value.value, str)\n             ):\n                 doc = item.value.value\n                 if self.is_rewrite_disabled(doc):\n",
+   "changed_files": [
+    "src/_pytest/assertion/rewrite.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 3,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The `AssertionRewriter.run` method iterates over the module body to identify docstrings but incorrectly assumes that every `ast.Expr` node containing a constant is a string. When a file starts with a numeric literal (e.g., `123`), the code attempts to check for `PYTEST_DONT_REWRITE` in an integer, causing a `TypeError`.\n\n### src/_pytest/assertion/rewrite.py\n<<<<<<< SEARCH\n                and isinstance(item, ast.Expr)\n                and isinstance(item.value, ast.Constant)\n            ):\n                doc = item.value.value\n                if self.is_rewrite_disabled(doc):\n=======\n                and isinstance(item, ast.Expr)\n                and isinstance(item.value, ast.Constant)\n                and isinstance(item.value.value, str)\n            ):\n                doc = item.value.value\n                if self.is_rewrite_disabled(doc):\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 2,
+   "style": "thorough",
+   "files_shown": [
+    "src/_pytest/assertion/rewrite.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/src/_pytest/assertion/rewrite.py b/src/_pytest/assertion/rewrite.py\n--- a/src/_pytest/assertion/rewrite.py\n+++ b/src/_pytest/assertion/rewrite.py\n@@ -742,8 +742,8 @@\n                     nodes.append(field)\n \n     @staticmethod\n-    def is_rewrite_disabled(docstring: str) -> bool:\n-        return \"PYTEST_DONT_REWRITE\" in docstring\n+    def is_rewrite_disabled(docstring: Optional[str]) -> bool:\n+        return isinstance(docstring, str) and \"PYTEST_DONT_REWRITE\" in docstring\n \n     def variable(self) -> str:\n         \"\"\"Get a new variable.\"\"\"\n",
+   "changed_files": [
+    "src/_pytest/assertion/rewrite.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 1,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The bug occurs because the `is_rewrite_disabled` method expects a string (the docstring), but if the first expression in a file is a number (e.g., `123`), the `doc` variable is assigned that number, causing a `TypeError` when checking for `\"PYTEST_DONT_REWRITE\"`. The code should verify that the `doc` value is a string before checking for the suppression constant.\n\n### src/_pytest/assertion/rewrite.py\n<<<<<<< SEARCH\n    @staticmethod\n    def is_rewrite_disabled(docstring: str) -> bool:\n        return \"PYTEST_DONT_REWRITE\" in docstring\n=======\n    @staticmethod\n    def is_rewrite_disabled(docstring: Optional[str]) -> bool:\n        return isinstance(docstring, str) and \"PYTEST_DONT_REWRITE\" in docstring\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 3,
+   "style": "minimal",
+   "files_shown": [
+    "src/_pytest/python.py",
+    "src/_pytest/assertion/rewrite.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/src/_pytest/assertion/rewrite.py b/src/_pytest/assertion/rewrite.py\n--- a/src/_pytest/assertion/rewrite.py\n+++ b/src/_pytest/assertion/rewrite.py\n@@ -676,6 +676,7 @@\n                 expect_docstring\n                 and isinstance(item, ast.Expr)\n                 and isinstance(item.value, ast.Constant)\n+                and isinstance(item.value.value, str)\n             ):\n                 doc = item.value.value\n                 if self.is_rewrite_disabled(doc):\n",
+   "changed_files": [
+    "src/_pytest/assertion/rewrite.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 3,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The bug is caused by `AssertionRewriter.run` assuming that the first expression statement in a module is a string (docstring) and attempting to check if it contains \"PYTEST_DONT_REWRITE\" without verifying if it is actually a string. If the first expression is a number or any other non-string constant, the `is_rewrite_disabled` method call fails with a `TypeError` because it tries to check if a string is in a non-iterable object.\n\nTo fix this, the code should verify that the expression value is an instance of `str` before checking the docstring.\n\n### src/_pytest/assertion/rewrite.py\n<<<<<<< SEARCH\n            if (\n                expect_docstring\n                and isinstance(item, ast.Expr)\n                and isinstance(item.value, ast.Constant)\n            ):\n                doc = item.value.value\n                if self.is_rewrite_disabled(doc):\n                    return\n                expect_docstring = False\n=======\n            if (\n                expect_docstring\n                and isinstance(item, ast.Expr)\n                and isinstance(item.value, ast.Constant)\n                and isinstance(item.value.value, str)\n            ):\n                doc = item.value.value\n                if self.is_rewrite_disabled(doc):\n                    return\n                expect_docstring = False\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 4,
+   "style": "standard",
+   "files_shown": [
+    "src/_pytest/config/__init__.py",
+    "src/_pytest/assertion/rewrite.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/src/_pytest/assertion/rewrite.py b/src/_pytest/assertion/rewrite.py\n--- a/src/_pytest/assertion/rewrite.py\n+++ b/src/_pytest/assertion/rewrite.py\n@@ -743,7 +743,7 @@\n \n     @staticmethod\n     def is_rewrite_disabled(docstring: str) -> bool:\n-        return \"PYTEST_DONT_REWRITE\" in docstring\n+        return \"PYTEST_DONT_REWRITE\" in str(docstring)\n \n     def variable(self) -> str:\n         \"\"\"Get a new variable.\"\"\"\n",
+   "changed_files": [
+    "src/_pytest/assertion/rewrite.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 1,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The bug occurs because the `is_rewrite_disabled` check expects the `doc` argument (which is the module's docstring) to be a string. If the first expression in the file is a number (e.g., `1`), `doc` becomes an integer, and the subsequent `in` operator attempt in `is_rewrite_disabled` raises a `TypeError`.\n\nThe fix is to ensure `docstring` is treated as a string by casting it before performing the check.\n\n### src/_pytest/assertion/rewrite.py\n<<<<<<< SEARCH\n    @staticmethod\n    def is_rewrite_disabled(docstring: str) -> bool:\n        return \"PYTEST_DONT_REWRITE\" in docstring\n=======\n    @staticmethod\n    def is_rewrite_disabled(docstring: str) -> bool:\n        return \"PYTEST_DONT_REWRITE\" in str(docstring)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  }
+ ],
+ "chosen": 0,
+ "confidence": "high",
+ "reason": "breaks no existing test; passes the test written from the issue; a model preferred it to 2 other patches that tests cannot rule out",
+ "patch": "diff --git a/src/_pytest/assertion/rewrite.py b/src/_pytest/assertion/rewrite.py\n--- a/src/_pytest/assertion/rewrite.py\n+++ b/src/_pytest/assertion/rewrite.py\n@@ -676,6 +676,7 @@\n                 expect_docstring\n                 and isinstance(item, ast.Expr)\n                 and isinstance(item.value, ast.Constant)\n+                and isinstance(item.value.value, str)\n             ):\n                 doc = item.value.value\n                 if self.is_rewrite_disabled(doc):\n",
+ "notes": [],
+ "model_calls": 8,
+ "input_tokens": 131610,
+ "output_tokens": 1439,
+ "seconds": 97.7,
+ "complete": true,
+ "engine": "90b563b",
+ "official": null
+}

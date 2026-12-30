@@ -1,0 +1,209 @@
+{
+ "instance_id": "pydata__xarray-4248",
+ "model": "gemini:gemini-3.5-flash-lite + gemini:gemini-3.1-flash-lite",
+ "config": {
+  "candidates": 5,
+  "files_considered": 15,
+  "files_used": 3,
+  "edit_retries": 1,
+  "test_files": 4,
+  "issue_test_tries": 2,
+  "second_attempts": 1,
+  "baseline_runs": 2,
+  "num_ctx": 65536,
+  "max_tokens": 16384,
+  "temperature": 0.8
+ },
+ "ranked_files": [
+  "xarray/core/dataset.py",
+  "xarray/core/dataarray.py",
+  "xarray/core/common.py",
+  "xarray/core/missing.py",
+  "xarray/core/formatting.py",
+  "xarray/core/computation.py",
+  "xarray/conventions.py",
+  "xarray/core/parallel.py",
+  "xarray/coding/cftimeindex.py",
+  "xarray/coding/times.py"
+ ],
+ "picked": [
+  "xarray/core/formatting.py::summarize_variable",
+  "xarray/core/formatting.py::summarize_datavar",
+  "xarray/core/formatting.py::summarize_coord",
+  "xarray/core/formatting.py::_mapping_repr"
+ ],
+ "test_files": [
+  "xarray/tests/test_formatting.py",
+  "xarray/tests/test_dataset.py",
+  "xarray/tests/test_dataarray.py",
+  "xarray/tests/test_backends.py"
+ ],
+ "issue_test": "import numpy as np\nimport pytest\nimport xarray as xr\n\n\ndef test_dataset_overview_shows_units():\n    x = np.arange(3)\n    y = np.arange(3)\n    rainfall = np.zeros((3, 3))\n    \n    ds = xr.Dataset(\n        {\"rainfall\": ((\"x\", \"y\"), rainfall)},\n        coords={\n            \"x\": x,\n            \"y\": y,\n        },\n    )\n    ds.x.attrs[\"units\"] = \"metres\"\n    ds.y.attrs[\"units\"] = \"metres\"\n    ds.rainfall.attrs[\"units\"] = \"mm\"\n\n    repr_str = repr(ds)\n    # The feature request asks for units to be shown. \n    # We check for the presence of the unit string associated with the variable.\n    assert \"metres\" in repr_str\n    assert \"mm\" in repr_str\n",
+ "candidates": [
+  {
+   "index": 0,
+   "style": "minimal",
+   "files_shown": [
+    "xarray/core/formatting.py"
+   ],
+   "model": "gemini:gemini-3.5-flash-lite",
+   "diff": "diff --git a/xarray/core/formatting.py b/xarray/core/formatting.py\n--- a/xarray/core/formatting.py\n+++ b/xarray/core/formatting.py\n@@ -278,7 +278,9 @@\n             raise TypeError(f\"`max_width` value of `{max_width}` is not a valid int\")\n         else:\n             max_width = max_width_options\n-    first_col = pretty_print(f\"  {marker} {name} \", col_width)\n+    units = var.attrs.get(\"units\")\n+    units_str = f\", in {units}\" if units is not None else \"\"\n+    first_col = pretty_print(f\"  {marker} {name}{units_str} \", col_width)\n     if var.dims:\n         dims_str = \"({}) \".format(\", \".join(map(str, var.dims)))\n     else:\n",
+   "changed_files": [
+    "xarray/core/formatting.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "xarray/tests/test_patchforge_issue.py::test_dataset_overview_shows_units"
+   ],
+   "votes": 2,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n______________________ test_dataset_overview_shows_units _______________________\nxarray/tests/test_patchforge_issue.py:25: in test_dataset_overview_shows_units\n    assert \"metres\" in repr_str\nE   AssertionError: assert 'metres' in '<xarray.Dataset>\\nDimensions:   (x: 3, y: 3)\\nCoordinates:\\n  * x, in m...(x) int64 0 1 2\\n  * y, in m...(y) int64 0 1 2\\nData variables:\\n    rainfal...(x, y) float64 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0'",
+   "revises": null,
+   "replies": [
+    "The user requested a feature to display variable and coordinate units (such as from CF-conventions via `.attrs['units']`) in the dataset overview repr (e.g., `rainfall, in mm`).\n\nHere is the edit to `xarray/core/formatting.py`:\n\n### xarray/core/formatting.py\n<<<<<<< SEARCH\ndef summarize_variable(\n    name: Hashable, var, col_width: int, marker: str = \" \", max_width: int = None\n):\n    \"\"\"Summarize a variable in one line, e.g., for the Dataset.__repr__.\"\"\"\n    if max_width is None:\n        max_width_options = OPTIONS[\"display_width\"]\n        if not isinstance(max_width_options, int):\n            raise TypeError(f\"`max_width` value of `{max_width}` is not a valid int\")\n        else:\n            max_width = max_width_options\n    first_col = pretty_print(f\"  {marker} {name} \", col_width)\n    if var.dims:\n        dims_str = \"({}) \".format(\", \".join(map(str, var.dims)))\n    else:\n        dims_str = \"\"\n    front_str = f\"{first_col}{dims_str}{var.dtype} \"\n=======\ndef summarize_variable(\n    name: Hashable, var, col_width: int, marker: str = \" \", max_width: int = None\n):\n    \"\"\"Summarize a variable in one line, e.g., for the Dataset.__repr__.\"\"\"\n    if max_width is None:\n        max_width_options = OPTIONS[\"display_width\"]\n        if not isinstance(max_width_options, int):\n            raise TypeError(f\"`max_width` value of `{max_width}` is not a valid int\")\n        else:\n            max_width = max_width_options\n    units = var.attrs.get(\"units\")\n    units_str = f\", in {units}\" if units is not None else \"\"\n    first_col = pretty_print(f\"  {marker} {name}{units_str} \", col_width)\n    if var.dims:\n        dims_str = \"({}) \".format(\", \".join(map(str, var.dims)))\n    else:\n        dims_str = \"\"\n    front_str = f\"{first_col}{dims_str}{var.dtype} \"\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 1,
+   "style": "standard",
+   "files_shown": [
+    "xarray/core/dataset.py",
+    "xarray/core/formatting.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/xarray/core/formatting.py b/xarray/core/formatting.py\n--- a/xarray/core/formatting.py\n+++ b/xarray/core/formatting.py\n@@ -278,7 +278,9 @@\n             raise TypeError(f\"`max_width` value of `{max_width}` is not a valid int\")\n         else:\n             max_width = max_width_options\n-    first_col = pretty_print(f\"  {marker} {name} \", col_width)\n+    units = var.attrs.get(\"units\")\n+    name_str = f\"{name}, in {units}\" if units else str(name)\n+    first_col = pretty_print(f\"  {marker} {name_str} \", col_width)\n     if var.dims:\n         dims_str = \"({}) \".format(\", \".join(map(str, var.dims)))\n     else:\n",
+   "changed_files": [
+    "xarray/core/formatting.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "xarray/tests/test_patchforge_issue.py::test_dataset_overview_shows_units"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n______________________ test_dataset_overview_shows_units _______________________\nxarray/tests/test_patchforge_issue.py:25: in test_dataset_overview_shows_units\n    assert \"metres\" in repr_str\nE   AssertionError: assert 'metres' in '<xarray.Dataset>\\nDimensions:   (x: 3, y: 3)\\nCoordinates:\\n  * x, in m...(x) int64 0 1 2\\n  * y, in m...(y) int64 0 1 2\\nData variables:\\n    rainfal...(x, y) float64 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0'",
+   "revises": null,
+   "replies": [
+    "The issue requests that the `Dataset` representation in `xarray` include the `units` attribute of coordinates and data variables if they are present. Currently, `xarray/core/formatting.py` handles the summarization of variables without checking for these attributes.\n\nTo fix this, I will update `summarize_variable` in `xarray/core/formatting.py` to check for a \"units\" attribute in the variable's metadata and, if present, append \", in <units>\" to the variable/coordinate name in the summary.\n\n### xarray/core/formatting.py\n<<<<<<< SEARCH\n    first_col = pretty_print(f\"  {marker} {name} \", col_width)\n    if var.dims:\n        dims_str = \"({}) \".format(\", \".join(map(str, var.dims)))\n    else:\n        dims_str = \"\"\n=======\n    units = var.attrs.get(\"units\")\n    name_str = f\"{name}, in {units}\" if units else str(name)\n    first_col = pretty_print(f\"  {marker} {name_str} \", col_width)\n    if var.dims:\n        dims_str = \"({}) \".format(\", \".join(map(str, var.dims)))\n    else:\n        dims_str = \"\"\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 2,
+   "style": "thorough",
+   "files_shown": [
+    "xarray/core/formatting.py"
+   ],
+   "model": "gemini:gemini-3.5-flash-lite",
+   "diff": "diff --git a/xarray/core/formatting.py b/xarray/core/formatting.py\n--- a/xarray/core/formatting.py\n+++ b/xarray/core/formatting.py\n@@ -278,7 +278,9 @@\n             raise TypeError(f\"`max_width` value of `{max_width}` is not a valid int\")\n         else:\n             max_width = max_width_options\n-    first_col = pretty_print(f\"  {marker} {name} \", col_width)\n+    units = var.attrs.get(\"units\")\n+    units_str = f\", in {units}\" if units is not None else \"\"\n+    first_col = pretty_print(f\"  {marker} {name}{units_str} \", col_width)\n     if var.dims:\n         dims_str = \"({}) \".format(\", \".join(map(str, var.dims)))\n     else:\n",
+   "changed_files": [
+    "xarray/core/formatting.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "xarray/tests/test_patchforge_issue.py::test_dataset_overview_shows_units"
+   ],
+   "votes": 2,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n______________________ test_dataset_overview_shows_units _______________________\nxarray/tests/test_patchforge_issue.py:25: in test_dataset_overview_shows_units\n    assert \"metres\" in repr_str\nE   AssertionError: assert 'metres' in '<xarray.Dataset>\\nDimensions:   (x: 3, y: 3)\\nCoordinates:\\n  * x, in m...(x) int64 0 1 2\\n  * y, in m...(y) int64 0 1 2\\nData variables:\\n    rainfal...(x, y) float64 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0'",
+   "revises": null,
+   "replies": [
+    "The dataset overview/repr currently does not display the `units` attribute of variables or coordinates when they have one. The issue requests that the variable and coordinate names in the dataset repr include their units (e.g., `, in metres` or `, in mm`) if a `units` attribute is present in their `attrs`.\n\nHere is the fix for `xarray/core/formatting.py`:\n\n### xarray/core/formatting.py\n<<<<<<< SEARCH\ndef summarize_variable(\n    name: Hashable, var, col_width: int, marker: str = \" \", max_width: int = None\n):\n    \"\"\"Summarize a variable in one line, e.g., for the Dataset.__repr__.\"\"\"\n    if max_width is None:\n        max_width_options = OPTIONS[\"display_width\"]\n        if not isinstance(max_width_options, int):\n            raise TypeError(f\"`max_width` value of `{max_width}` is not a valid int\")\n        else:\n            max_width = max_width_options\n    first_col = pretty_print(f\"  {marker} {name} \", col_width)\n    if var.dims:\n        dims_str = \"({}) \".format(\", \".join(map(str, var.dims)))\n    else:\n        dims_str = \"\"\n    front_str = f\"{first_col}{dims_str}{var.dtype} \"\n=======\ndef summarize_variable(\n    name: Hashable, var, col_width: int, marker: str = \" \", max_width: int = None\n):\n    \"\"\"Summarize a variable in one line, e.g., for the Dataset.__repr__.\"\"\"\n    if max_width is None:\n        max_width_options = OPTIONS[\"display_width\"]\n        if not isinstance(max_width_options, int):\n            raise TypeError(f\"`max_width` value of `{max_width}` is not a valid int\")\n        else:\n            max_width = max_width_options\n    units = var.attrs.get(\"units\")\n    units_str = f\", in {units}\" if units is not None else \"\"\n    first_col = pretty_print(f\"  {marker} {name}{units_str} \", col_width)\n    if var.dims:\n        dims_str = \"({}) \".format(\", \".join(map(str, var.dims)))\n    else:\n        dims_str = \"\"\n    front_str = f\"{first_col}{dims_str}{var.dtype} \"\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 3,
+   "style": "minimal",
+   "files_shown": [
+    "xarray/core/dataarray.py",
+    "xarray/core/formatting.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/xarray/core/formatting.py b/xarray/core/formatting.py\n--- a/xarray/core/formatting.py\n+++ b/xarray/core/formatting.py\n@@ -278,7 +278,11 @@\n             raise TypeError(f\"`max_width` value of `{max_width}` is not a valid int\")\n         else:\n             max_width = max_width_options\n-    first_col = pretty_print(f\"  {marker} {name} \", col_width)\n+\n+    unit = var.attrs.get(\"units\")\n+    name_str = f\"{name}, in {unit}\" if unit else str(name)\n+    first_col = pretty_print(f\"  {marker} {name_str} \", col_width)\n+\n     if var.dims:\n         dims_str = \"({}) \".format(\", \".join(map(str, var.dims)))\n     else:\n",
+   "changed_files": [
+    "xarray/core/formatting.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "xarray/tests/test_patchforge_issue.py::test_dataset_overview_shows_units"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n______________________ test_dataset_overview_shows_units _______________________\nxarray/tests/test_patchforge_issue.py:25: in test_dataset_overview_shows_units\n    assert \"metres\" in repr_str\nE   AssertionError: assert 'metres' in '<xarray.Dataset>\\nDimensions:   (x: 3, y: 3)\\nCoordinates:\\n  * x, in m...(x) int64 0 1 2\\n  * y, in m...(y) int64 0 1 2\\nData variables:\\n    rainfal...(x, y) float64 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0'",
+   "revises": null,
+   "replies": [
+    "The `Dataset` and `DataArray` representation currently only shows the dimension names, shape, and data types, ignoring the `units` attribute stored in `attrs`. The requested feature requires updating the formatting logic to check for a `units` attribute in the variable's metadata and append it to the variable name in the representation.\n\n### xarray/core/formatting.py\n<<<<<<< SEARCH\ndef summarize_variable(\n    name: Hashable, var, col_width: int, marker: str = \" \", max_width: int = None\n):\n    \"\"\"Summarize a variable in one line, e.g., for the Dataset.__repr__.\"\"\"\n    if max_width is None:\n        max_width_options = OPTIONS[\"display_width\"]\n        if not isinstance(max_width_options, int):\n            raise TypeError(f\"`max_width` value of `{max_width}` is not a valid int\")\n        else:\n            max_width = max_width_options\n    first_col = pretty_print(f\"  {marker} {name} \", col_width)\n    if var.dims:\n        dims_str = \"({}) \".format(\", \".join(map(str, var.dims)))\n    else:\n        dims_str = \"\"\n    front_str = f\"{first_col}{dims_str}{var.dtype} \"\n=======\ndef summarize_variable(\n    name: Hashable, var, col_width: int, marker: str = \" \", max_width: int = None\n):\n    \"\"\"Summarize a variable in one line, e.g., for the Dataset.__repr__.\"\"\"\n    if max_width is None:\n        max_width_options = OPTIONS[\"display_width\"]\n        if not isinstance(max_width_options, int):\n            raise TypeError(f\"`max_width` value of `{max_width}` is not a valid int\")\n        else:\n            max_width = max_width_options\n\n    unit = var.attrs.get(\"units\")\n    name_str = f\"{name}, in {unit}\" if unit else str(name)\n    first_col = pretty_print(f\"  {marker} {name_str} \", col_width)\n\n    if var.dims:\n        dims_str = \"({}) \".format(\", \".join(map(str, var.dims)))\n    else:\n        dims_str = \"\"\n    front_str = f\"{first_col}{dims_str}{var.dtype} \"\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 4,
+   "style": "standard",
+   "files_shown": [
+    "xarray/core/common.py",
+    "xarray/core/formatting.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/xarray/core/formatting.py b/xarray/core/formatting.py\n--- a/xarray/core/formatting.py\n+++ b/xarray/core/formatting.py\n@@ -278,7 +278,10 @@\n             raise TypeError(f\"`max_width` value of `{max_width}` is not a valid int\")\n         else:\n             max_width = max_width_options\n-    first_col = pretty_print(f\"  {marker} {name} \", col_width)\n+    name_str = f\"{name}\"\n+    if \"units\" in var.attrs:\n+        name_str += f\", in {var.attrs['units']}\"\n+    first_col = pretty_print(f\"  {marker} {name_str} \", col_width)\n     if var.dims:\n         dims_str = \"({}) \".format(\", \".join(map(str, var.dims)))\n     else:\n",
+   "changed_files": [
+    "xarray/core/formatting.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "xarray/tests/test_patchforge_issue.py::test_dataset_overview_shows_units"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n______________________ test_dataset_overview_shows_units _______________________\nxarray/tests/test_patchforge_issue.py:25: in test_dataset_overview_shows_units\n    assert \"metres\" in repr_str\nE   AssertionError: assert 'metres' in '<xarray.Dataset>\\nDimensions:   (x: 3, y: 3)\\nCoordinates:\\n  * x, in m...(x) int64 0 1 2\\n  * y, in m...(y) int64 0 1 2\\nData variables:\\n    rainfal...(x, y) float64 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0'",
+   "revises": null,
+   "replies": [
+    "The issue requests that units (specifically the `units` attribute) of coordinates and data variables be included in the `Dataset` representation. The fix involves modifying `summarize_variable` in `xarray/core/formatting.py` to check for a `units` key in the variable's attributes and, if present, append it to the variable name in the display string.\n\n### xarray/core/formatting.py\n<<<<<<< SEARCH\n    first_col = pretty_print(f\"  {marker} {name} \", col_width)\n    if var.dims:\n        dims_str = \"({}) \".format(\", \".join(map(str, var.dims)))\n    else:\n        dims_str = \"\"\n    front_str = f\"{first_col}{dims_str}{var.dtype} \"\n=======\n    name_str = f\"{name}\"\n    if \"units\" in var.attrs:\n        name_str += f\", in {var.attrs['units']}\"\n    first_col = pretty_print(f\"  {marker} {name_str} \", col_width)\n    if var.dims:\n        dims_str = \"({}) \".format(\", \".join(map(str, var.dims)))\n    else:\n        dims_str = \"\"\n    front_str = f\"{first_col}{dims_str}{var.dtype} \"\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 5,
+   "style": "minimal",
+   "files_shown": [
+    "xarray/core/formatting.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/xarray/core/formatting.py b/xarray/core/formatting.py\n--- a/xarray/core/formatting.py\n+++ b/xarray/core/formatting.py\n@@ -278,7 +278,9 @@\n             raise TypeError(f\"`max_width` value of `{max_width}` is not a valid int\")\n         else:\n             max_width = max_width_options\n-    first_col = pretty_print(f\"  {marker} {name} \", col_width)\n+    units = var.attrs.get(\"units\")\n+    units_str = f\", in {units}\" if units is not None else \"\"\n+    first_col = pretty_print(f\"  {marker} {name}{units_str} \", col_width)\n     if var.dims:\n         dims_str = \"({}) \".format(\", \".join(map(str, var.dims)))\n     else:\n@@ -356,8 +358,15 @@\n     return col_items\n \n \n-def _calculate_col_width(col_items):\n-    max_name_length = max(len(str(s)) for s in col_items) if col_items else 0\n+def _calculate_col_width(col_items, ds=None):\n+    max_name_length = 0\n+    for s in col_items:\n+        length = len(str(s))\n+        if ds is not None and s in ds.variables:\n+            units = ds.variables[s].attrs.get(\"units\")\n+            if units is not None:\n+                length += len(f\", in {units}\")\n+        max_name_length = max(max_name_length, length)\n     col_width = max(max_name_length, 7) + 6\n     return col_width\n \n@@ -495,7 +504,7 @@\n def dataset_repr(ds):\n     summary = [\"<xarray.{}>\".format(type(ds).__name__)]\n \n-    col_width = _calculate_col_width(_get_col_items(ds.variables))\n+    col_width = _calculate_col_width(_get_col_items(ds.variables), ds=ds)\n \n     dims_start = pretty_print(\"Dimensions:\", col_width)\n     summary.append(\"{}({})\".format(dims_start, dim_summary(ds)))\n",
+   "changed_files": [
+    "xarray/core/formatting.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 1,
+   "feedback": "",
+   "revises": 0,
+   "replies": [
+    "The issue is that `pretty_print` uses `col_width` which is calculated based on the variable names only. When units are appended to the names, the resulting string can exceed `col_width` and be truncated (e.g., `x, in metres` becoming `x, in m...`), causing the assertion to fail because the full unit name is no longer present.\n\nTo fix this, we should ensure the column width is adjusted to accommodate the units.\n\n### xarray/core/formatting.py\n<<<<<<< SEARCH\ndef _calculate_col_width(col_items):\n    max_name_length = max(len(str(s)) for s in col_items) if col_items else 0\n    col_width = max(max_name_length, 7) + 6\n    return col_width\n=======\ndef _calculate_col_width(col_items, ds=None):\n    max_name_length = 0\n    for s in col_items:\n        length = len(str(s))\n        if ds is not None and s in ds.variables:\n            units = ds.variables[s].attrs.get(\"units\")\n            if units is not None:\n                length += len(f\", in {units}\")\n        max_name_length = max(max_name_length, length)\n    col_width = max(max_name_length, 7) + 6\n    return col_width\n>>>>>>> REPLACE\n<<<<<<< SEARCH\ndef summarize_variable(\n    name: Hashable, var, col_width: int, marker: str = \" \", max_width: int = None\n):\n    \"\"\"Summarize a variable in one line, e.g., for the Dataset.__repr__.\"\"\"\n    if max_width is None:\n        max_width_options = OPTIONS[\"display_width\"]\n        if not isinstance(max_width_options, int):\n            raise TypeError(f\"`max_width` value of `{max_width}` is not a valid int\")\n        else:\n            max_width = max_width_options\n    first_col = pretty_print(f\"  {marker} {name} \", col_width)\n=======\ndef summarize_variable(\n    name: Hashable, var, col_width: int, marker: str = \" \", max_width: int = None\n):\n    \"\"\"Summarize a variable in one line, e.g., for the Dataset.__repr__.\"\"\"\n    if max_width is None:\n        max_width_options = OPTIONS[\"display_width\"]\n        if not isinstance(max_width_options, int):\n            raise TypeError(f\"`max_width` value of `{max_width}` is not a valid int\")\n        else:\n            max_width = max_width_options\n    units = var.attrs.get(\"units\")\n    units_str = f\", in {units}\" if units is not None else \"\"\n    first_col = pretty_print(f\"  {marker} {name}{units_str} \", col_width)\n>>>>>>> REPLACE\n<<<<<<< SEARCH\ndef dataset_repr(ds):\n    summary = [\"<xarray.{}>\".format(type(ds).__name__)]\n\n    col_width = _calculate_col_width(_get_col_items(ds.variables))\n\n    dims_start = pretty_print(\"Dimensions:\", col_width)\n=======\ndef dataset_repr(ds):\n    summary = [\"<xarray.{}>\".format(type(ds).__name__)]\n\n    col_width = _calculate_col_width(_get_col_items(ds.variables), ds=ds)\n\n    dims_start = pretty_print(\"Dimensions:\", col_width)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  }
+ ],
+ "chosen": 5,
+ "confidence": "high",
+ "reason": "breaks no existing test; passes the test written from the issue",
+ "patch": "diff --git a/xarray/core/formatting.py b/xarray/core/formatting.py\n--- a/xarray/core/formatting.py\n+++ b/xarray/core/formatting.py\n@@ -278,7 +278,9 @@\n             raise TypeError(f\"`max_width` value of `{max_width}` is not a valid int\")\n         else:\n             max_width = max_width_options\n-    first_col = pretty_print(f\"  {marker} {name} \", col_width)\n+    units = var.attrs.get(\"units\")\n+    units_str = f\", in {units}\" if units is not None else \"\"\n+    first_col = pretty_print(f\"  {marker} {name}{units_str} \", col_width)\n     if var.dims:\n         dims_str = \"({}) \".format(\", \".join(map(str, var.dims)))\n     else:\n@@ -356,8 +358,15 @@\n     return col_items\n \n \n-def _calculate_col_width(col_items):\n-    max_name_length = max(len(str(s)) for s in col_items) if col_items else 0\n+def _calculate_col_width(col_items, ds=None):\n+    max_name_length = 0\n+    for s in col_items:\n+        length = len(str(s))\n+        if ds is not None and s in ds.variables:\n+            units = ds.variables[s].attrs.get(\"units\")\n+            if units is not None:\n+                length += len(f\", in {units}\")\n+        max_name_length = max(max_name_length, length)\n     col_width = max(max_name_length, 7) + 6\n     return col_width\n \n@@ -495,7 +504,7 @@\n def dataset_repr(ds):\n     summary = [\"<xarray.{}>\".format(type(ds).__name__)]\n \n-    col_width = _calculate_col_width(_get_col_items(ds.variables))\n+    col_width = _calculate_col_width(_get_col_items(ds.variables), ds=ds)\n \n     dims_start = pretty_print(\"Dimensions:\", col_width)\n     summary.append(\"{}({})\".format(dims_start, dim_summary(ds)))\n",
+ "notes": [
+  "Every patch failed the first test for the issue. The model found it wrong and corrected it."
+ ],
+ "model_calls": 9,
+ "input_tokens": 121007,
+ "output_tokens": 3662,
+ "seconds": 897.5,
+ "complete": true,
+ "engine": "137e142",
+ "official": null
+}

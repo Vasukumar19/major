@@ -1,0 +1,172 @@
+{
+ "instance_id": "scikit-learn__scikit-learn-12471",
+ "model": "gemini:gemini-3.5-flash-lite + gemini:gemini-3.1-flash-lite",
+ "config": {
+  "candidates": 5,
+  "files_considered": 15,
+  "files_used": 3,
+  "edit_retries": 1,
+  "test_files": 4,
+  "issue_test_tries": 2,
+  "second_attempts": 1,
+  "baseline_runs": 2,
+  "num_ctx": 65536,
+  "max_tokens": 16384,
+  "temperature": 0.8
+ },
+ "ranked_files": [
+  "sklearn/preprocessing/_encoders.py",
+  "sklearn/utils/_show_versions.py",
+  "sklearn/feature_extraction/text.py",
+  "sklearn/preprocessing/label.py",
+  "sklearn/preprocessing/data.py",
+  "sklearn/datasets/svmlight_format.py",
+  "sklearn/utils/validation.py",
+  "sklearn/model_selection/_search.py",
+  "sklearn/utils/testing.py",
+  "sklearn/utils/estimator_checks.py"
+ ],
+ "picked": [
+  "sklearn/preprocessing/_encoders.py::OneHotEncoder._transform_new",
+  "sklearn/preprocessing/_encoders.py::_BaseEncoder._check_X",
+  "sklearn/preprocessing/_encoders.py::OneHotEncoder.transform"
+ ],
+ "test_files": [
+  "sklearn/preprocessing/tests/test_encoders.py",
+  "sklearn/utils/tests/test_show_versions.py",
+  "sklearn/feature_extraction/tests/test_text.py",
+  "sklearn/preprocessing/tests/test_data.py"
+ ],
+ "issue_test": "# -*- coding: utf-8 -*-\nimport numpy as np\nimport pytest\nfrom sklearn.preprocessing import OneHotEncoder\n\ndef test_one_hot_encoder_ignore_unknown_string_truncation():\n    \"\"\"\n    Test that OneHotEncoder with handle_unknown='ignore' does not truncate\n    strings when encountering unknown categories, which previously caused\n    a ValueError due to fixed-size numpy array limitations.\n    \"\"\"\n    # The bug occurs when the first category (alphabetically) is longer than\n    # the strings in the input array, causing numpy to truncate the assigned\n    # value and potentially leading to a ValueError or incorrect behavior.\n    \n    # '11111111' is the first category alphabetically.\n    # '55555' is an unknown category.\n    train = np.array(['22', '333', '4444', '11111111']).reshape((-1, 1))\n    test = np.array(['55555', '22']).reshape((-1, 1))\n\n    ohe = OneHotEncoder(dtype=bool, handle_unknown='ignore')\n    ohe.fit(train)\n    \n    # This should not raise a ValueError: y contains previously unseen labels\n    # and should correctly identify '22' as the known category.\n    try:\n        enc_test = ohe.transform(test)\n    except ValueError as e:\n        pytest.fail(f\"OneHotEncoder.transform raised ValueError: {e}\")\n\n    # Check that the result is a sparse matrix (or array) of correct shape\n    # 2 samples, 4 categories\n    assert enc_test.shape == (2, 4)\n    \n    # '22' is the 2nd category (index 1).\n    # The first row (unknown '55555') should be all False.\n    # The second row ('22') should have a True at index 1.\n    res = enc_test.toarray()\n    assert np.all(res[0] == False)\n    assert res[1, 1] == True\n    assert np.sum(res[1]) == 1\n",
+ "candidates": [
+  {
+   "index": 0,
+   "style": "minimal",
+   "files_shown": [
+    "sklearn/preprocessing/_encoders.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/sklearn/preprocessing/_encoders.py b/sklearn/preprocessing/_encoders.py\n--- a/sklearn/preprocessing/_encoders.py\n+++ b/sklearn/preprocessing/_encoders.py\n@@ -110,7 +110,10 @@\n                     # continue `The rows are marked `X_mask` and will be\n                     # removed later.\n                     X_mask[:, i] = valid_mask\n-                    Xi = Xi.copy()\n+                    if Xi.dtype != object:\n+                        Xi = Xi.astype(object)\n+                    else:\n+                        Xi = Xi.copy()\n                     Xi[~valid_mask] = self.categories_[i][0]\n             _, encoded = _encode(Xi, self.categories_[i], encode=True)\n             X_int[:, i] = encoded\n",
+   "changed_files": [
+    "sklearn/preprocessing/_encoders.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 2,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The bug occurs because `_transform` copies the input array `Xi` and assigns a category to unknown entries without ensuring the array has a sufficiently flexible `dtype` (like `object`) to hold strings of arbitrary length. When the assigned category string is longer than the existing strings in the array, NumPy truncates it, leading to a `ValueError` when the encoder later fails to find the truncated string in its known categories.\n\nTo fix this, we ensure that when `handle_unknown='ignore'` is used, the copied array `Xi` is cast to `object` dtype if it is not already, allowing it to accommodate strings of any length.\n\n### sklearn/preprocessing/_encoders.py\n<<<<<<< SEARCH\n                    # continue `The rows are marked `X_mask` and will be\n                    # removed later.\n                    X_mask[:, i] = valid_mask\n                    Xi = Xi.copy()\n                    Xi[~valid_mask] = self.categories_[i][0]\n            _, encoded = _encode(Xi, self.categories_[i], encode=True)\n=======\n                    # continue `The rows are marked `X_mask` and will be\n                    # removed later.\n                    X_mask[:, i] = valid_mask\n                    if Xi.dtype != object:\n                        Xi = Xi.astype(object)\n                    else:\n                        Xi = Xi.copy()\n                    Xi[~valid_mask] = self.categories_[i][0]\n            _, encoded = _encode(Xi, self.categories_[i], encode=True)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 1,
+   "style": "standard",
+   "files_shown": [
+    "sklearn/preprocessing/_encoders.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/sklearn/preprocessing/_encoders.py b/sklearn/preprocessing/_encoders.py\n--- a/sklearn/preprocessing/_encoders.py\n+++ b/sklearn/preprocessing/_encoders.py\n@@ -110,7 +110,10 @@\n                     # continue `The rows are marked `X_mask` and will be\n                     # removed later.\n                     X_mask[:, i] = valid_mask\n-                    Xi = Xi.copy()\n+                    if Xi.dtype != object:\n+                        Xi = Xi.astype(object)\n+                    else:\n+                        Xi = Xi.copy()\n                     Xi[~valid_mask] = self.categories_[i][0]\n             _, encoded = _encode(Xi, self.categories_[i], encode=True)\n             X_int[:, i] = encoded\n",
+   "changed_files": [
+    "sklearn/preprocessing/_encoders.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 2,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The issue is caused by the `_transform` method in `_BaseEncoder` creating a copy of the input column `Xi` as a fixed-size numpy array of strings when handling unknown categories. This causes truncation or `ValueError` when the replacement category (the first known category) is longer than the strings currently in the array. To fix this, the input column must be converted to an `object` dtype array before modification if it is not already an object array.\n\n### sklearn/preprocessing/_encoders.py\n<<<<<<< SEARCH\n                    # Set the problematic rows to an acceptable value and\n                    # continue `The rows are marked `X_mask` and will be\n                    # removed later.\n                    X_mask[:, i] = valid_mask\n                    Xi = Xi.copy()\n                    Xi[~valid_mask] = self.categories_[i][0]\n            _, encoded = _encode(Xi, self.categories_[i], encode=True)\n=======\n                    # Set the problematic rows to an acceptable value and\n                    # continue `The rows are marked `X_mask` and will be\n                    # removed later.\n                    X_mask[:, i] = valid_mask\n                    if Xi.dtype != object:\n                        Xi = Xi.astype(object)\n                    else:\n                        Xi = Xi.copy()\n                    Xi[~valid_mask] = self.categories_[i][0]\n            _, encoded = _encode(Xi, self.categories_[i], encode=True)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 2,
+   "style": "thorough",
+   "files_shown": [
+    "sklearn/preprocessing/_encoders.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/sklearn/preprocessing/_encoders.py b/sklearn/preprocessing/_encoders.py\n--- a/sklearn/preprocessing/_encoders.py\n+++ b/sklearn/preprocessing/_encoders.py\n@@ -110,7 +110,10 @@\n                     # continue `The rows are marked `X_mask` and will be\n                     # removed later.\n                     X_mask[:, i] = valid_mask\n-                    Xi = Xi.copy()\n+                    if Xi.dtype.kind in ('S', 'U'):\n+                        Xi = Xi.astype(object)\n+                    else:\n+                        Xi = Xi.copy()\n                     Xi[~valid_mask] = self.categories_[i][0]\n             _, encoded = _encode(Xi, self.categories_[i], encode=True)\n             X_int[:, i] = encoded\n",
+   "changed_files": [
+    "sklearn/preprocessing/_encoders.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 1,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The bug is caused by `Xi` being a NumPy array of fixed-length strings, which truncates values if the assigned replacement (the first category) is longer than the original array elements. The fix is to ensure the array is cast to object dtype before modification, allowing it to store strings of arbitrary length.\n\n### sklearn/preprocessing/_encoders.py\n<<<<<<< SEARCH\n                    # Set the problematic rows to an acceptable value and\n                    # continue `The rows are marked `X_mask` and will be\n                    # removed later.\n                    X_mask[:, i] = valid_mask\n                    Xi = Xi.copy()\n                    Xi[~valid_mask] = self.categories_[i][0]\n            _, encoded = _encode(Xi, self.categories_[i], encode=True)\n=======\n                    # Set the problematic rows to an acceptable value and\n                    # continue `The rows are marked `X_mask` and will be\n                    # removed later.\n                    X_mask[:, i] = valid_mask\n                    if Xi.dtype.kind in ('S', 'U'):\n                        Xi = Xi.astype(object)\n                    else:\n                        Xi = Xi.copy()\n                    Xi[~valid_mask] = self.categories_[i][0]\n            _, encoded = _encode(Xi, self.categories_[i], encode=True)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 3,
+   "style": "minimal",
+   "files_shown": [
+    "sklearn/utils/_show_versions.py",
+    "sklearn/preprocessing/_encoders.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/sklearn/preprocessing/_encoders.py b/sklearn/preprocessing/_encoders.py\n--- a/sklearn/preprocessing/_encoders.py\n+++ b/sklearn/preprocessing/_encoders.py\n@@ -110,7 +110,10 @@\n                     # continue `The rows are marked `X_mask` and will be\n                     # removed later.\n                     X_mask[:, i] = valid_mask\n-                    Xi = Xi.copy()\n+                    if Xi.dtype.kind in {'U', 'S'}:\n+                        Xi = Xi.astype(object)\n+                    else:\n+                        Xi = Xi.copy()\n                     Xi[~valid_mask] = self.categories_[i][0]\n             _, encoded = _encode(Xi, self.categories_[i], encode=True)\n             X_int[:, i] = encoded\n",
+   "changed_files": [
+    "sklearn/preprocessing/_encoders.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 1,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The bug occurs because NumPy arrays with a fixed-length string dtype truncate values to the length of the longest string present in the array upon initialization. When `handle_unknown='ignore'` is used, `OneHotEncoder` attempts to replace unknown values with `self.categories_[i][0]`, which may be longer than the array's fixed string length, causing a `ValueError`. To fix this, we ensure that if the input array has a string dtype, it is cast to `object` so that it can accommodate strings of arbitrary length.\n\n### sklearn/preprocessing/_encoders.py\n<<<<<<< SEARCH\n        for i in range(n_features):\n            Xi = X[:, i]\n            diff, valid_mask = _encode_check_unknown(Xi, self.categories_[i],\n                                                     return_mask=True)\n\n            if not np.all(valid_mask):\n                if handle_unknown == 'error':\n                    msg = (\"Found unknown categories {0} in column {1}\"\n                           \" during transform\".format(diff, i))\n                    raise ValueError(msg)\n                else:\n                    # Set the problematic rows to an acceptable value and\n                    # continue `The rows are marked `X_mask` and will be\n                    # removed later.\n                    X_mask[:, i] = valid_mask\n                    Xi = Xi.copy()\n                    Xi[~valid_mask] = self.categories_[i][0]\n            _, encoded = _encode(Xi, self.categories_[i], encode=True)\n=======\n        for i in range(n_features):\n            Xi = X[:, i]\n            diff, valid_mask = _encode_check_unknown(Xi, self.categories_[i],\n                                                     return_mask=True)\n\n            if not np.all(valid_mask):\n                if handle_unknown == 'error':\n                    msg = (\"Found unknown categories {0} in column {1}\"\n                           \" during transform\".format(diff, i))\n                    raise ValueError(msg)\n                else:\n                    # Set the problematic rows to an acceptable value and\n                    # continue `The rows are marked `X_mask` and will be\n                    # removed later.\n                    X_mask[:, i] = valid_mask\n                    if Xi.dtype.kind in {'U', 'S'}:\n                        Xi = Xi.astype(object)\n                    else:\n                        Xi = Xi.copy()\n                    Xi[~valid_mask] = self.categories_[i][0]\n            _, encoded = _encode(Xi, self.categories_[i], encode=True)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 4,
+   "style": "standard",
+   "files_shown": [
+    "sklearn/feature_extraction/text.py",
+    "sklearn/preprocessing/_encoders.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/sklearn/preprocessing/_encoders.py b/sklearn/preprocessing/_encoders.py\n--- a/sklearn/preprocessing/_encoders.py\n+++ b/sklearn/preprocessing/_encoders.py\n@@ -110,7 +110,12 @@\n                     # continue `The rows are marked `X_mask` and will be\n                     # removed later.\n                     X_mask[:, i] = valid_mask\n-                    Xi = Xi.copy()\n+                    # If the data is string-like, we need to cast to object to\n+                    # accommodate the new, potentially longer category string.\n+                    if Xi.dtype.kind in ('U', 'S'):\n+                        Xi = Xi.astype(object)\n+                    else:\n+                        Xi = Xi.copy()\n                     Xi[~valid_mask] = self.categories_[i][0]\n             _, encoded = _encode(Xi, self.categories_[i], encode=True)\n             X_int[:, i] = encoded\n",
+   "changed_files": [
+    "sklearn/preprocessing/_encoders.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 1,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The issue is caused by the `_transform` method in `_BaseEncoder` creating `Xi` as a copy and overwriting unknown entries with `self.categories_[i][0]`. When `Xi` has a fixed-length string dtype (like `U5`) and the first category is a longer string, NumPy truncates the value, causing the subsequent `_encode` call to fail because the truncated value no longer matches the expected category.\n\nTo fix this, we ensure that when `handle_unknown='ignore'` is used with string-like arrays, the column `Xi` is cast to an object dtype before replacing unknown values, allowing it to store strings of arbitrary length.\n\n### sklearn/preprocessing/_encoders.py\n<<<<<<< SEARCH\n                    # removed later.\n                    X_mask[:, i] = valid_mask\n                    Xi = Xi.copy()\n                    Xi[~valid_mask] = self.categories_[i][0]\n            _, encoded = _encode(Xi, self.categories_[i], encode=True)\n=======\n                    # removed later.\n                    X_mask[:, i] = valid_mask\n                    # If the data is string-like, we need to cast to object to\n                    # accommodate the new, potentially longer category string.\n                    if Xi.dtype.kind in ('U', 'S'):\n                        Xi = Xi.astype(object)\n                    else:\n                        Xi = Xi.copy()\n                    Xi[~valid_mask] = self.categories_[i][0]\n            _, encoded = _encode(Xi, self.categories_[i], encode=True)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  }
+ ],
+ "chosen": 4,
+ "confidence": "high",
+ "reason": "breaks no existing test; passes the test written from the issue; a model preferred it to 3 other patches that tests cannot rule out",
+ "patch": "diff --git a/sklearn/preprocessing/_encoders.py b/sklearn/preprocessing/_encoders.py\n--- a/sklearn/preprocessing/_encoders.py\n+++ b/sklearn/preprocessing/_encoders.py\n@@ -110,7 +110,12 @@\n                     # continue `The rows are marked `X_mask` and will be\n                     # removed later.\n                     X_mask[:, i] = valid_mask\n-                    Xi = Xi.copy()\n+                    # If the data is string-like, we need to cast to object to\n+                    # accommodate the new, potentially longer category string.\n+                    if Xi.dtype.kind in ('U', 'S'):\n+                        Xi = Xi.astype(object)\n+                    else:\n+                        Xi = Xi.copy()\n                     Xi[~valid_mask] = self.categories_[i][0]\n             _, encoded = _encode(Xi, self.categories_[i], encode=True)\n             X_int[:, i] = encoded\n",
+ "notes": [],
+ "model_calls": 8,
+ "input_tokens": 77987,
+ "output_tokens": 2531,
+ "seconds": 108.3,
+ "complete": true,
+ "engine": "137e142",
+ "official": null
+}

@@ -1,0 +1,210 @@
+{
+ "instance_id": "sphinx-doc__sphinx-8713",
+ "model": "gemini:gemini-3.5-flash-lite + gemini:gemini-3.1-flash-lite",
+ "config": {
+  "candidates": 5,
+  "files_considered": 15,
+  "files_used": 3,
+  "edit_retries": 1,
+  "test_files": 4,
+  "issue_test_tries": 2,
+  "second_attempts": 1,
+  "baseline_runs": 2,
+  "num_ctx": 65536,
+  "max_tokens": 16384,
+  "temperature": 0.8
+ },
+ "ranked_files": [
+  "sphinx/ext/napoleon/docstring.py",
+  "sphinx/ext/napoleon/__init__.py",
+  "sphinx/cmd/quickstart.py",
+  "sphinx/util/inspect.py",
+  "sphinx/domains/c.py",
+  "sphinx/domains/cpp.py",
+  "sphinx/application.py",
+  "sphinx/ext/autodoc/__init__.py",
+  "sphinx/domains/python.py",
+  "sphinx/domains/__init__.py"
+ ],
+ "picked": [
+  "sphinx/ext/napoleon/docstring.py::GoogleDocstring._parse_other_parameters_section"
+ ],
+ "test_files": [
+  "tests/test_ext_napoleon_docstring.py",
+  "tests/test_ext_napoleon.py",
+  "tests/test_quickstart.py",
+  "tests/test_ext_napoleon_iterators.py"
+ ],
+ "issue_test": "\"\"\"\n    test_patchforge_issue\n    ~~~~~~~~~~~~~~~~~~~~~~~\n\n    Test for napoleon_use_param affecting \"Other parameters\" section.\n\"\"\"\n\nimport pytest\nfrom sphinx.ext.napoleon import Config\nfrom sphinx.ext.napoleon.docstring import NumpyDocstring\n\n\ndef test_napoleon_use_param_other_parameters():\n    docstring = \"\"\"\n    Other parameters\n    ----------------\n    y : float\n        Description of y\n    \"\"\"\n    config = Config(napoleon_use_param=True)\n    result = str(NumpyDocstring(docstring, config))\n    \n    assert \":param y:\" in result\n    assert \":type y: float\" in result\n",
+ "candidates": [
+  {
+   "index": 0,
+   "style": "minimal",
+   "files_shown": [
+    "sphinx/ext/napoleon/docstring.py"
+   ],
+   "model": "gemini:gemini-3.5-flash-lite",
+   "diff": "diff --git a/sphinx/ext/napoleon/docstring.py b/sphinx/ext/napoleon/docstring.py\n--- a/sphinx/ext/napoleon/docstring.py\n+++ b/sphinx/ext/napoleon/docstring.py\n@@ -682,7 +682,13 @@\n         return self._parse_generic_section(_('Notes'), use_admonition)\n \n     def _parse_other_parameters_section(self, section: str) -> List[str]:\n-        return self._format_fields(_('Other Parameters'), self._consume_fields())\n+        if self._config.napoleon_use_param:\n+            # Allow to declare multiple parameters at once (ex: x, y: int)\n+            fields = self._consume_fields(multiple=True)\n+            return self._format_docutils_params(fields)\n+        else:\n+            fields = self._consume_fields()\n+            return self._format_fields(_('Other Parameters'), fields)\n \n     def _parse_parameters_section(self, section: str) -> List[str]:\n         if self._config.napoleon_use_param:\n",
+   "changed_files": [
+    "sphinx/ext/napoleon/docstring.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "tests/test_patchforge_issue.py::test_napoleon_use_param_other_parameters"
+   ],
+   "votes": 2,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n___________________ test_napoleon_use_param_other_parameters ___________________\ntests/test_patchforge_issue.py:23: in test_napoleon_use_param_other_parameters\n    assert \":param y:\" in result\nE   AssertionError: assert ':param y:' in '\\n    Other parameters\\n    ----------------\\n    y : float\\n        Description of y\\n'",
+   "revises": null,
+   "replies": [
+    "Napoleon always formats the \"Other parameters\" section using generic fields rather than checking `napoleon_use_param`, causing it to ignore the configuration setting. The issue wants \"Other parameters\" to follow the exact same formatting behavior as the \"Parameters\" section depending on `napoleon_use_param`.\n\nHere is the fix:\n\n### sphinx/ext/napoleon/docstring.py\n<<<<<<< SEARCH\n    def _parse_other_parameters_section(self, section):\n        # type: (unicode) -> List[unicode]\n        return self._format_fields(_('Other Parameters'), self._consume_fields())\n=======\n    def _parse_other_parameters_section(self, section: str) -> List[str]:\n        if self._config.napoleon_use_param:\n            # Allow to declare multiple parameters at once (ex: x, y: int)\n            fields = self._consume_fields(multiple=True)\n            return self._format_docutils_params(fields)\n        else:\n            fields = self._consume_fields()\n            return self._format_fields(_('Other Parameters'), fields)\n>>>>>>> REPLACE",
+    "Napoleon always formats the \"Other parameters\" section using generic fields rather than checking `napoleon_use_param`, causing it to ignore the configuration setting. The issue wants \"Other parameters\" to follow the exact same formatting behavior as the \"Parameters\" section depending on `napoleon_use_param`.\n\nHere is the fix:\n\n### sphinx/ext/napoleon/docstring.py\n<<<<<<< SEARCH\n    def _parse_other_parameters_section(self, section: str) -> List[str]:\n        return self._format_fields(_('Other Parameters'), self._consume_fields())\n=======\n    def _parse_other_parameters_section(self, section: str) -> List[str]:\n        if self._config.napoleon_use_param:\n            # Allow to declare multiple parameters at once (ex: x, y: int)\n            fields = self._consume_fields(multiple=True)\n            return self._format_docutils_params(fields)\n        else:\n            fields = self._consume_fields()\n            return self._format_fields(_('Other Parameters'), fields)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 1,
+   "style": "standard",
+   "files_shown": [
+    "sphinx/ext/napoleon/docstring.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/sphinx/ext/napoleon/docstring.py b/sphinx/ext/napoleon/docstring.py\n--- a/sphinx/ext/napoleon/docstring.py\n+++ b/sphinx/ext/napoleon/docstring.py\n@@ -682,7 +682,11 @@\n         return self._parse_generic_section(_('Notes'), use_admonition)\n \n     def _parse_other_parameters_section(self, section: str) -> List[str]:\n-        return self._format_fields(_('Other Parameters'), self._consume_fields())\n+        fields = self._consume_fields()\n+        if self._config.napoleon_use_param:\n+            return self._format_docutils_params(fields)\n+        else:\n+            return self._format_fields(_('Other Parameters'), fields)\n \n     def _parse_parameters_section(self, section: str) -> List[str]:\n         if self._config.napoleon_use_param:\n",
+   "changed_files": [
+    "sphinx/ext/napoleon/docstring.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "tests/test_patchforge_issue.py::test_napoleon_use_param_other_parameters"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n___________________ test_napoleon_use_param_other_parameters ___________________\ntests/test_patchforge_issue.py:23: in test_napoleon_use_param_other_parameters\n    assert \":param y:\" in result\nE   AssertionError: assert ':param y:' in '\\n    Other parameters\\n    ----------------\\n    y : float\\n        Description of y\\n'",
+   "revises": null,
+   "replies": [
+    "The issue is that `_parse_other_parameters_section` is hardcoded to use the field-list format (`_format_fields`), ignoring the `napoleon_use_param` configuration setting that allows for a more standard docutils-style rendering (using `:param:` and `:type:`). The fix is to update `_parse_other_parameters_section` to honor `napoleon_use_param` in the same way `_parse_parameters_section` does.\n\n### sphinx/ext/napoleon/docstring.py\n<<<<<<< SEARCH\n    def _parse_other_parameters_section(self, section):\n        return self._format_fields(_('Other Parameters'), self._consume_fields())\n\n    def _parse_parameters_section(self, section):\n=======\n    def _parse_other_parameters_section(self, section):\n        fields = self._consume_fields()\n        if self._config.napoleon_use_param:\n            return self._format_docutils_params(fields, field_role='param', type_role='type')\n        else:\n            return self._format_fields(_('Other Parameters'), fields)\n\n    def _parse_parameters_section(self, section):\n>>>>>>> REPLACE",
+    "The issue is that `_parse_other_parameters_section` is hardcoded to use the field-list format (`_format_fields`), ignoring the `napoleon_use_param` configuration setting that allows for a more standard docutils-style rendering (using `:param:` and `:type:`). The fix is to update `_parse_other_parameters_section` to honor `napoleon_use_param` in the same way `_parse_parameters_section` does.\n\n### sphinx/ext/napoleon/docstring.py\n<<<<<<< SEARCH\n    def _parse_other_parameters_section(self, section: str) -> List[str]:\n        return self._format_fields(_('Other Parameters'), self._consume_fields())\n\n    def _parse_parameters_section(self, section: str) -> List[str]:\n=======\n    def _parse_other_parameters_section(self, section: str) -> List[str]:\n        fields = self._consume_fields()\n        if self._config.napoleon_use_param:\n            return self._format_docutils_params(fields)\n        else:\n            return self._format_fields(_('Other Parameters'), fields)\n\n    def _parse_parameters_section(self, section: str) -> List[str]:\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 2,
+   "style": "thorough",
+   "files_shown": [
+    "sphinx/ext/napoleon/docstring.py"
+   ],
+   "model": "gemini:gemini-3.5-flash-lite",
+   "diff": "diff --git a/sphinx/ext/napoleon/docstring.py b/sphinx/ext/napoleon/docstring.py\n--- a/sphinx/ext/napoleon/docstring.py\n+++ b/sphinx/ext/napoleon/docstring.py\n@@ -682,7 +682,12 @@\n         return self._parse_generic_section(_('Notes'), use_admonition)\n \n     def _parse_other_parameters_section(self, section: str) -> List[str]:\n-        return self._format_fields(_('Other Parameters'), self._consume_fields())\n+        if self._config.napoleon_use_param:\n+            fields = self._consume_fields(multiple=True)\n+            return self._format_docutils_params(fields)\n+        else:\n+            fields = self._consume_fields()\n+            return self._format_fields(_('Other Parameters'), fields)\n \n     def _parse_parameters_section(self, section: str) -> List[str]:\n         if self._config.napoleon_use_param:\n",
+   "changed_files": [
+    "sphinx/ext/napoleon/docstring.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "tests/test_patchforge_issue.py::test_napoleon_use_param_other_parameters"
+   ],
+   "votes": 2,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n___________________ test_napoleon_use_param_other_parameters ___________________\ntests/test_patchforge_issue.py:23: in test_napoleon_use_param_other_parameters\n    assert \":param y:\" in result\nE   AssertionError: assert ':param y:' in '\\n    Other parameters\\n    ----------------\\n    y : float\\n        Description of y\\n'",
+   "revises": null,
+   "replies": [
+    "The `_parse_other_parameters_section` method in `GoogleDocstring` always formats \"Other parameters\" as generic fields instead of checking `napoleon_use_param`. The issue wants \"Other parameters\" to follow the same formatting rules as the \"Parameters\" section depending on `napoleon_use_param`.\n\nHere is the fix:\n\n### sphinx/ext/napoleon/docstring.py\n<<<<<<< SEARCH\n    def _parse_other_parameters_section(self, section):\n        # type: (unicode) -> List[unicode]\n        return self._format_fields(_('Other Parameters'), self._consume_fields())\n\n    def _parse_parameters_section(self, section):\n=======\n    def _parse_other_parameters_section(self, section):\n        # type: (unicode) -> List[unicode]\n        if self._config.napoleon_use_param:\n            fields = self._consume_fields(multiple=True)\n            return self._format_docutils_params(fields)\n        else:\n            fields = self._consume_fields()\n            return self._format_fields(_('Other Parameters'), fields)\n\n    def _parse_parameters_section(self, section):\n>>>>>>> REPLACE",
+    "### sphinx/ext/napoleon/docstring.py\n<<<<<<< SEARCH\n    def _parse_other_parameters_section(self, section: str) -> List[str]:\n        return self._format_fields(_('Other Parameters'), self._consume_fields())\n\n    def _parse_parameters_section(self, section: str) -> List[str]:\n=======\n    def _parse_other_parameters_section(self, section: str) -> List[str]:\n        if self._config.napoleon_use_param:\n            fields = self._consume_fields(multiple=True)\n            return self._format_docutils_params(fields)\n        else:\n            fields = self._consume_fields()\n            return self._format_fields(_('Other Parameters'), fields)\n\n    def _parse_parameters_section(self, section: str) -> List[str]:\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 3,
+   "style": "minimal",
+   "files_shown": [
+    "sphinx/ext/napoleon/__init__.py",
+    "sphinx/ext/napoleon/docstring.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/sphinx/ext/napoleon/docstring.py b/sphinx/ext/napoleon/docstring.py\n--- a/sphinx/ext/napoleon/docstring.py\n+++ b/sphinx/ext/napoleon/docstring.py\n@@ -682,7 +682,13 @@\n         return self._parse_generic_section(_('Notes'), use_admonition)\n \n     def _parse_other_parameters_section(self, section: str) -> List[str]:\n-        return self._format_fields(_('Other Parameters'), self._consume_fields())\n+        fields = self._consume_fields()\n+        if self._config.napoleon_use_param:\n+            return self._format_docutils_params(fields,\n+                                                field_role=\"param\",\n+                                                type_role=\"type\")\n+        else:\n+            return self._format_fields(_('Other Parameters'), fields)\n \n     def _parse_parameters_section(self, section: str) -> List[str]:\n         if self._config.napoleon_use_param:\n",
+   "changed_files": [
+    "sphinx/ext/napoleon/docstring.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "tests/test_patchforge_issue.py::test_napoleon_use_param_other_parameters"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n___________________ test_napoleon_use_param_other_parameters ___________________\ntests/test_patchforge_issue.py:23: in test_napoleon_use_param_other_parameters\n    assert \":param y:\" in result\nE   AssertionError: assert ':param y:' in '\\n    Other parameters\\n    ----------------\\n    y : float\\n        Description of y\\n'",
+   "revises": null,
+   "replies": [
+    "The `_parse_other_parameters_section` method currently ignores the `napoleon_use_param` configuration and uses a hardcoded `_format_fields` call, causing \"Other Parameters\" to be rendered differently from the \"Parameters\" section. The fix is to update `_parse_other_parameters_section` to honor `napoleon_use_param` by using `_format_docutils_params` when enabled, mirroring the logic in `_parse_parameters_section`.\n\n### sphinx/ext/napoleon/docstring.py\n<<<<<<< SEARCH\n    def _parse_other_parameters_section(self, section):\n        return self._format_fields(_('Other Parameters'), self._consume_fields())\n=======\n    def _parse_other_parameters_section(self, section):\n        fields = self._consume_fields()\n        if self._config.napoleon_use_param:\n            return self._format_docutils_params(\n                fields,\n                field_role=\"param\",\n                type_role=\"type\")\n        else:\n            return self._format_fields(_('Other Parameters'), fields)\n>>>>>>> REPLACE",
+    "The `_parse_other_parameters_section` method currently ignores the `napoleon_use_param` configuration and uses a hardcoded `_format_fields` call, causing \"Other Parameters\" to be rendered differently from the \"Parameters\" section. The fix is to update `_parse_other_parameters_section` to honor `napoleon_use_param` by using `_format_docutils_params` when enabled, mirroring the logic in `_parse_parameters_section`.\n\n### sphinx/ext/napoleon/docstring.py\n<<<<<<< SEARCH\n    def _parse_other_parameters_section(self, section: str) -> List[str]:\n        return self._format_fields(_('Other Parameters'), self._consume_fields())\n=======\n    def _parse_other_parameters_section(self, section: str) -> List[str]:\n        fields = self._consume_fields()\n        if self._config.napoleon_use_param:\n            return self._format_docutils_params(fields,\n                                                field_role=\"param\",\n                                                type_role=\"type\")\n        else:\n            return self._format_fields(_('Other Parameters'), fields)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 4,
+   "style": "standard",
+   "files_shown": [
+    "sphinx/cmd/quickstart.py",
+    "sphinx/ext/napoleon/docstring.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/sphinx/ext/napoleon/docstring.py b/sphinx/ext/napoleon/docstring.py\n--- a/sphinx/ext/napoleon/docstring.py\n+++ b/sphinx/ext/napoleon/docstring.py\n@@ -682,7 +682,10 @@\n         return self._parse_generic_section(_('Notes'), use_admonition)\n \n     def _parse_other_parameters_section(self, section: str) -> List[str]:\n-        return self._format_fields(_('Other Parameters'), self._consume_fields())\n+        if self._config.napoleon_use_param:\n+            return self._format_docutils_params(self._consume_fields())\n+        else:\n+            return self._format_fields(_('Other Parameters'), self._consume_fields())\n \n     def _parse_parameters_section(self, section: str) -> List[str]:\n         if self._config.napoleon_use_param:\n",
+   "changed_files": [
+    "sphinx/ext/napoleon/docstring.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "tests/test_patchforge_issue.py::test_napoleon_use_param_other_parameters"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n___________________ test_napoleon_use_param_other_parameters ___________________\ntests/test_patchforge_issue.py:23: in test_napoleon_use_param_other_parameters\n    assert \":param y:\" in result\nE   AssertionError: assert ':param y:' in '\\n    Other parameters\\n    ----------------\\n    y : float\\n        Description of y\\n'",
+   "revises": null,
+   "replies": [
+    "The issue is that `napoleon_use_param` is only applied to the `Parameters` section, while the `Other Parameters` section uses hardcoded `_format_fields` formatting regardless of the configuration. The fix involves updating `_parse_other_parameters_section` to honor `napoleon_use_param` in the same way `_parse_parameters_section` does.\n\n### sphinx/ext/napoleon/docstring.py\n<<<<<<< SEARCH\n    def _parse_other_parameters_section(self, section):\n        # type: (unicode) -> List[unicode]\n        return self._format_fields(_('Other Parameters'), self._consume_fields())\n\n    def _parse_parameters_section(self, section):\n=======\n    def _parse_other_parameters_section(self, section):\n        # type: (unicode) -> List[unicode]\n        if self._config.napoleon_use_param:\n            return self._format_docutils_params(self._consume_fields())\n        else:\n            return self._format_fields(_('Other Parameters'), self._consume_fields())\n\n    def _parse_parameters_section(self, section):\n>>>>>>> REPLACE",
+    "The issue is that `napoleon_use_param` is only applied to the `Parameters` section, while the `Other Parameters` section uses hardcoded `_format_fields` formatting regardless of the configuration. The fix involves updating `_parse_other_parameters_section` to honor `napoleon_use_param` in the same way `_parse_parameters_section` does.\n\n### sphinx/ext/napoleon/docstring.py\n<<<<<<< SEARCH\n    def _parse_other_parameters_section(self, section: str) -> List[str]:\n        return self._format_fields(_('Other Parameters'), self._consume_fields())\n=======\n    def _parse_other_parameters_section(self, section: str) -> List[str]:\n        if self._config.napoleon_use_param:\n            return self._format_docutils_params(self._consume_fields())\n        else:\n            return self._format_fields(_('Other Parameters'), self._consume_fields())\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 5,
+   "style": "thorough",
+   "files_shown": [
+    "sphinx/ext/napoleon/docstring.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/sphinx/ext/napoleon/docstring.py b/sphinx/ext/napoleon/docstring.py\n--- a/sphinx/ext/napoleon/docstring.py\n+++ b/sphinx/ext/napoleon/docstring.py\n@@ -682,7 +682,14 @@\n         return self._parse_generic_section(_('Notes'), use_admonition)\n \n     def _parse_other_parameters_section(self, section: str) -> List[str]:\n-        return self._format_fields(_('Other Parameters'), self._consume_fields())\n+        if self._config.napoleon_use_param:\n+            # Allow to declare multiple parameters at once (ex: x, y: int)\n+            fields = self._consume_fields(multiple=True)\n+            return self._format_docutils_params(\n+                fields, field_role=\"param\", type_role=\"type\")\n+        else:\n+            fields = self._consume_fields()\n+            return self._format_fields(_('Other Parameters'), fields)\n \n     def _parse_parameters_section(self, section: str) -> List[str]:\n         if self._config.napoleon_use_param:\n",
+   "changed_files": [
+    "sphinx/ext/napoleon/docstring.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "tests/test_patchforge_issue.py::test_napoleon_use_param_other_parameters"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n___________________ test_napoleon_use_param_other_parameters ___________________\ntests/test_patchforge_issue.py:23: in test_napoleon_use_param_other_parameters\n    assert \":param y:\" in result\nE   AssertionError: assert ':param y:' in '\\n    Other parameters\\n    ----------------\\n    y : float\\n        Description of y\\n'",
+   "revises": 2,
+   "replies": [
+    "The issue is that while `_parse_other_parameters_section` now uses `_format_docutils_params`, the `_format_docutils_params` method defaults to using `param` as the field role and `type` as the type role. The user expects the output to distinguish \"Other Parameters\" from standard \"Parameters\" (or at least have the same flexibility). However, looking at the provided issue description, the user's expected output explicitly shows `:param: y` and `:type: float` for the \"Other Parameters\" section, suggesting that the `field_role` and `type_role` parameters of `_format_docutils_params` should be adjusted to reflect the \"Other Parameters\" section identity.\n\nHere is the corrected patch:\n\n### sphinx/ext/napoleon/docstring.py\n<<<<<<< SEARCH\n    def _parse_other_parameters_section(self, section: str) -> List[str]:\n        return self._format_fields(_('Other Parameters'), self._consume_fields())\n=======\n    def _parse_other_parameters_section(self, section: str) -> List[str]:\n        if self._config.napoleon_use_param:\n            # Allow to declare multiple parameters at once (ex: x, y: int)\n            fields = self._consume_fields(multiple=True)\n            return self._format_docutils_params(\n                fields, field_role=\"param\", type_role=\"type\")\n        else:\n            fields = self._consume_fields()\n            return self._format_fields(_('Other Parameters'), fields)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  }
+ ],
+ "chosen": 5,
+ "confidence": "medium",
+ "reason": "breaks no existing test; a model preferred it to 4 other patches that tests cannot rule out",
+ "patch": "diff --git a/sphinx/ext/napoleon/docstring.py b/sphinx/ext/napoleon/docstring.py\n--- a/sphinx/ext/napoleon/docstring.py\n+++ b/sphinx/ext/napoleon/docstring.py\n@@ -682,7 +682,14 @@\n         return self._parse_generic_section(_('Notes'), use_admonition)\n \n     def _parse_other_parameters_section(self, section: str) -> List[str]:\n-        return self._format_fields(_('Other Parameters'), self._consume_fields())\n+        if self._config.napoleon_use_param:\n+            # Allow to declare multiple parameters at once (ex: x, y: int)\n+            fields = self._consume_fields(multiple=True)\n+            return self._format_docutils_params(\n+                fields, field_role=\"param\", type_role=\"type\")\n+        else:\n+            fields = self._consume_fields()\n+            return self._format_fields(_('Other Parameters'), fields)\n \n     def _parse_parameters_section(self, section: str) -> List[str]:\n         if self._config.napoleon_use_param:\n",
+ "notes": [],
+ "model_calls": 15,
+ "input_tokens": 202737,
+ "output_tokens": 3225,
+ "seconds": 58.9,
+ "complete": true,
+ "engine": "137e142",
+ "official": null
+}

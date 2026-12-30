@@ -1,0 +1,216 @@
+{
+ "instance_id": "matplotlib__matplotlib-25433",
+ "model": "gemini:gemini-3.5-flash-lite + gemini:gemini-3.1-flash-lite",
+ "config": {
+  "candidates": 5,
+  "files_considered": 15,
+  "files_used": 3,
+  "edit_retries": 1,
+  "test_files": 4,
+  "issue_test_tries": 2,
+  "second_attempts": 1,
+  "baseline_runs": 2,
+  "num_ctx": 65536,
+  "max_tokens": 16384,
+  "temperature": 0.8
+ },
+ "ranked_files": [
+  "lib/matplotlib/widgets.py",
+  "lib/matplotlib/pyplot.py",
+  "lib/matplotlib/figure.py",
+  "lib/matplotlib/backend_bases.py",
+  "lib/matplotlib/__init__.py",
+  "lib/matplotlib/cbook.py",
+  "lib/matplotlib/backends/backend_qt.py",
+  "lib/matplotlib/contour.py",
+  "lib/matplotlib/artist.py",
+  "lib/matplotlib/backends/_backend_tk.py"
+ ],
+ "picked": [
+  "lib/matplotlib/widgets.py::Slider.on_changed",
+  "lib/matplotlib/widgets.py::RangeSlider.on_changed",
+  "lib/matplotlib/widgets.py::Slider._update",
+  "lib/matplotlib/widgets.py::RangeSlider._update"
+ ],
+ "test_files": [
+  "lib/matplotlib/tests/test_widgets.py",
+  "lib/matplotlib/tests/test_pyplot.py",
+  "lib/matplotlib/tests/test_figure.py",
+  "lib/matplotlib/tests/test_backends_interactive.py"
+ ],
+ "issue_test": "import matplotlib.pyplot as plt\nimport matplotlib.widgets as widgets\nfrom matplotlib.backend_bases import MouseEvent\nimport pytest\n\ndef test_range_slider_callback_blocks_input():\n    \"\"\"\n    Test that calling plt.clf() and redrawing widgets in a RangeSlider \n    on_changed callback does not block subsequent input.\n    \"\"\"\n    fig, ax = plt.subplots()\n    \n    # We need a container to track if the callback is still functional\n    state = {\"count\": 0}\n\n    def add_elements():\n        ax_slider = plt.axes([0.1, 0.45, 0.8, 0.1])\n        slider = widgets.RangeSlider(ax_slider, \"Test\", 1, 10, valinit=(1, 10))\n        \n        def onchanged(values):\n            state[\"count\"] += 1\n            plt.clf()\n            add_elements()\n            plt.draw()\n            \n        slider.on_changed(onchanged)\n        return slider\n\n    slider = add_elements()\n    \n    # Simulate a change event\n    slider.set_val((2, 8))\n    \n    # After the callback, the old slider is gone, but a new one should be \n    # present in the figure. We check if we can interact with the new one.\n    # If the bug exists, the canvas/widgets are in a state where they \n    # ignore further input.\n    \n    new_slider = [w for w in fig.axes[0].get_children() if isinstance(w, widgets.RangeSlider)][0]\n    \n    # Attempt to set value again. If the bug is present, this will fail \n    # to trigger the callback or update the state because the widget \n    # is \"blocked\".\n    new_slider.set_val((3, 7))\n    \n    assert state[\"count\"] == 2, \"The widget callback was blocked after the first redraw.\"\n",
+ "candidates": [
+  {
+   "index": 0,
+   "style": "minimal",
+   "files_shown": [
+    "lib/matplotlib/widgets.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/lib/matplotlib/widgets.py b/lib/matplotlib/widgets.py\n--- a/lib/matplotlib/widgets.py\n+++ b/lib/matplotlib/widgets.py\n@@ -579,7 +579,7 @@\n             self._handle.set_xdata([val])\n         self.poly.xy = xy\n         self.valtext.set_text(self._format(val))\n-        if self.drawon:\n+        if self.drawon and not self._changed_canvas():\n             self.ax.figure.canvas.draw_idle()\n         self.val = val\n         if self.eventson:\n@@ -962,7 +962,7 @@\n \n         self.valtext.set_text(self._format((vmin, vmax)))\n \n-        if self.drawon:\n+        if self.drawon and not self._changed_canvas():\n             self.ax.figure.canvas.draw_idle()\n         self.val = (vmin, vmax)\n         if self.eventson:\n",
+   "changed_files": [
+    "lib/matplotlib/widgets.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "lib/matplotlib/tests/test_patchforge_issue.py::test_range_slider_callback_blocks_input"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n___________________ test_range_slider_callback_blocks_input ____________________\nlib/matplotlib/tests/test_patchforge_issue.py:39: in test_range_slider_callback_blocks_input\n    new_slider = [w for w in fig.axes[0].get_children() if isinstance(w, widgets.RangeSlider)][0]\nE   IndexError: list index out of range",
+   "revises": null,
+   "replies": [
+    "The issue is caused by the `RangeSlider` (and `Slider`) calling `canvas.draw_idle()` inside `set_val` when `drawon` is True. When `pyplot.clf()` is called within the callback, the canvas is cleared, but the `RangeSlider`'s `set_val` method is still executing and triggers a draw on a canvas that is in an inconsistent state, leading to blocked input.\n\nTo fix this, we should ensure that `set_val` does not trigger a draw if the widget is no longer associated with the canvas (i.e., the canvas has been cleared or replaced).\n\n### lib/matplotlib/widgets.py\n<<<<<<< SEARCH\n        if self.drawon:\n            self.ax.figure.canvas.draw_idle()\n        self.val = val\n=======\n        if self.drawon and not self._changed_canvas():\n            self.ax.figure.canvas.draw_idle()\n        self.val = val\n>>>>>>> REPLACE\n<<<<<<< SEARCH\n        if self.drawon:\n            self.ax.figure.canvas.draw_idle()\n        self.val = (vmin, vmax)\n=======\n        if self.drawon and not self._changed_canvas():\n            self.ax.figure.canvas.draw_idle()\n        self.val = (vmin, vmax)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 1,
+   "style": "standard",
+   "files_shown": [
+    "lib/matplotlib/widgets.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/lib/matplotlib/widgets.py b/lib/matplotlib/widgets.py\n--- a/lib/matplotlib/widgets.py\n+++ b/lib/matplotlib/widgets.py\n@@ -88,7 +88,7 @@\n \n         This method should be called at the beginning of any event callback.\n         \"\"\"\n-        return not self.active\n+        return not self.active or self._changed_canvas()\n \n     def _changed_canvas(self):\n         \"\"\"\n",
+   "changed_files": [
+    "lib/matplotlib/widgets.py"
+   ],
+   "error": "",
+   "broken_tests": [
+    "lib/matplotlib/tests/test_widgets.py::test_MultiCursor[False-False]",
+    "lib/matplotlib/tests/test_widgets.py::test_MultiCursor[False-True]",
+    "lib/matplotlib/tests/test_widgets.py::test_MultiCursor[True-False]",
+    "lib/matplotlib/tests/test_widgets.py::test_MultiCursor[True-True]"
+   ],
+   "fixes_issue": false,
+   "issue_failures": [
+    "lib/matplotlib/tests/test_patchforge_issue.py::test_range_slider_callback_blocks_input"
+   ],
+   "votes": 1,
+   "feedback": "These tests passed before the patch and fail with it. A test that demands the very behaviour the issue wants changed is out of date; all others must keep passing:\n\nis not self.ax.figure.canvas\nlib/matplotlib/_api/deprecation.py:158: in __get__\n    emit_warning()\nlib/matplotlib/_api/deprecation.py:193: in emit_warning\n    warn_deprecated(\nlib/matplotlib/_api/deprecation.py:96: in warn_deprecated\n    warn_external(warning, category=MatplotlibDeprecationWarning)\nlib/matplotlib/_api/__init__.py:388: in warn_external\n    warnings.warn(message, category, stacklevel)\nE   matplotlib._api.deprecation.MatplotlibDeprecationWarning: The canvas attribute was deprecated in Matplotlib 3.6 and will be removed two minor releases later.\n_________________________ test_MultiCursor[True-False] _________________________\nlib/matplotlib/tests/test_widgets.py:1697: in test_MultiCursor\n    multi.onmove(event)\nlib/matplotlib/widgets.py:2144: in onmove\n    if (self.ignore(event)\nlib/matplotlib/widgets.py:91: in ignore\n    return not self.active or self._changed_canvas()\nlib/matplotlib/widgets.py:107: in _changed_canvas\n    return self.canvas is not self.ax.figure.canvas\nlib/matplotlib/_api/deprecation.py:158: in __get__\n    emit_warning()\nlib/matplotlib/_api/deprecation.py:193: in emit_warning\n    warn_deprecated(\nlib/matplotlib/_api/deprecation.py:96: in warn_deprecated\n    warn_external(warning, category=MatplotlibDeprecationWarning)\nlib/matplotlib/_api/__init__.py:388: in warn_external\n    warnings.warn(message, category, stacklevel)\nE   matplotlib._api.deprecation.MatplotlibDeprecationWarning: The canvas attribute was deprecated in Matplotlib 3.6 and will be removed two minor releases later.\n_________________________ test_MultiCursor[True-True] __________________________\nlib/matplotlib/tests/test_widgets.py:1697: in test_MultiCursor\n    multi.onmove(event)\nlib/matplotlib/widgets.py:2144: in onmove\n    if (self.ignore(event)\nlib/matplotlib/widgets.py:91: in ignore\n    return not self.active or self._changed_canvas()\nlib/matplotlib/widgets.py:107: in _changed_canvas\n    return self.canvas is not self.ax.figure.canvas\nlib/matplotlib/_api/deprecation.py:158: in __get__\n    emit_warning()\nlib/matplotlib/_api/deprecation.py:193: in emit_warning\n    warn_deprecated(\nlib/matplotlib/_api/deprecation.py:96: in warn_deprecated\n    warn_external(warning, category=MatplotlibDeprecationWarning)\nlib/matplotlib/_api/__init__.py:388: in warn_external\n    warnings.warn(message, category, stacklevel)\nE   matplotlib._api.deprecation.MatplotlibDeprecationWarning: The canvas attribute was deprecated in Matplotlib 3.6 and will be removed two minor releases later.",
+   "revises": null,
+   "replies": [
+    "The bug occurs because calling `pyplot.clf()` inside a widget's `on_changed` callback clears the current figure, which removes the widget's axes and disassociates the event canvas while the widget is still in the middle of processing the event. This leaves the widget in an invalid state where it continues to hold onto the old canvas and axes, preventing it from processing subsequent mouse events.\n\nTo fix this, the widget's internal `active` state should be checked in its `ignore` method or the event handling should be made more robust to canvas changes; however, the most direct way to allow this pattern is to ensure `AxesWidget` does not permanently lock the canvas and axes if they are destroyed.\n\n### lib/matplotlib/widgets.py\n<<<<<<< SEARCH\n    def ignore(self, event):\n        \"\"\"\n        Return whether *event* should be ignored.\n\n        This method should be called at the beginning of any event callback.\n        \"\"\"\n        return not self.active\n=======\n    def ignore(self, event):\n        \"\"\"\n        Return whether *event* should be ignored.\n\n        This method should be called at the beginning of any event callback.\n        \"\"\"\n        return not self.active or self._changed_canvas()\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 2,
+   "style": "thorough",
+   "files_shown": [
+    "lib/matplotlib/widgets.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/lib/matplotlib/widgets.py b/lib/matplotlib/widgets.py\n--- a/lib/matplotlib/widgets.py\n+++ b/lib/matplotlib/widgets.py\n@@ -541,8 +541,9 @@\n         elif ((event.name == 'button_release_event') or\n               (event.name == 'button_press_event' and\n                event.inaxes != self.ax)):\n+            if self.drag_active:\n+                event.canvas.release_mouse(self.ax)\n             self.drag_active = False\n-            event.canvas.release_mouse(self.ax)\n             return\n         if self.orientation == 'vertical':\n             val = self._value_in_bounds(event.ydata)\n@@ -879,8 +880,9 @@\n         elif (event.name == \"button_release_event\") or (\n             event.name == \"button_press_event\" and event.inaxes != self.ax\n         ):\n+            if self.drag_active:\n+                event.canvas.release_mouse(self.ax)\n             self.drag_active = False\n-            event.canvas.release_mouse(self.ax)\n             self._active_handle = None\n             return\n \n",
+   "changed_files": [
+    "lib/matplotlib/widgets.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "lib/matplotlib/tests/test_patchforge_issue.py::test_range_slider_callback_blocks_input"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n___________________ test_range_slider_callback_blocks_input ____________________\nlib/matplotlib/tests/test_patchforge_issue.py:39: in test_range_slider_callback_blocks_input\n    new_slider = [w for w in fig.axes[0].get_children() if isinstance(w, widgets.RangeSlider)][0]\nE   IndexError: list index out of range",
+   "revises": null,
+   "replies": [
+    "The issue is that `RangeSlider` (and `Slider`) holds a mouse grab on the canvas while the user is interacting with it. When the callback function calls `pyplot.clf()` and redraws the figure, the existing widgets are removed and new ones are added, but the canvas still considers the now-defunct slider axis to be the \"mouse grabber,\" which blocks input to new widgets.\n\nTo fix this, we should release the mouse grab in `RangeSlider._update` (and `Slider._update`) when the interaction ends, ensuring that the canvas state is consistent even if the widget is destroyed or replaced in the callback.\n\n### lib/matplotlib/widgets.py\n<<<<<<< SEARCH\n        elif ((event.name == 'button_release_event') or\n              (event.name == 'button_press_event' and\n               event.inaxes != self.ax)):\n            self.drag_active = False\n            event.canvas.release_mouse(self.ax)\n            return\n=======\n        elif ((event.name == 'button_release_event') or\n              (event.name == 'button_press_event' and\n               event.inaxes != self.ax)):\n            if self.drag_active:\n                event.canvas.release_mouse(self.ax)\n            self.drag_active = False\n            return\n>>>>>>> REPLACE\n<<<<<<< SEARCH\n        elif (event.name == \"button_release_event\") or (\n            event.name == \"button_press_event\" and event.inaxes != self.ax\n        ):\n            self.drag_active = False\n            event.canvas.release_mouse(self.ax)\n            self._active_handle = None\n            return\n=======\n        elif (event.name == \"button_release_event\") or (\n            event.name == \"button_press_event\" and event.inaxes != self.ax\n        ):\n            if self.drag_active:\n                event.canvas.release_mouse(self.ax)\n            self.drag_active = False\n            self._active_handle = None\n            return\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 3,
+   "style": "minimal",
+   "files_shown": [
+    "lib/matplotlib/pyplot.py",
+    "lib/matplotlib/widgets.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/lib/matplotlib/widgets.py b/lib/matplotlib/widgets.py\n--- a/lib/matplotlib/widgets.py\n+++ b/lib/matplotlib/widgets.py\n@@ -962,9 +962,9 @@\n \n         self.valtext.set_text(self._format((vmin, vmax)))\n \n+        self.val = (vmin, vmax)\n         if self.drawon:\n             self.ax.figure.canvas.draw_idle()\n-        self.val = (vmin, vmax)\n         if self.eventson:\n             self._observers.process(\"changed\", (vmin, vmax))\n \n",
+   "changed_files": [
+    "lib/matplotlib/widgets.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "lib/matplotlib/tests/test_patchforge_issue.py::test_range_slider_callback_blocks_input"
+   ],
+   "votes": 2,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n___________________ test_range_slider_callback_blocks_input ____________________\nlib/matplotlib/tests/test_patchforge_issue.py:39: in test_range_slider_callback_blocks_input\n    new_slider = [w for w in fig.axes[0].get_children() if isinstance(w, widgets.RangeSlider)][0]\nE   IndexError: list index out of range",
+   "revises": null,
+   "replies": [
+    "The issue is that `RangeSlider.set_val` calls `self.ax.figure.canvas.draw_idle()` directly when `self.drawon` is `True`. In the provided reproduction code, `on_changed` triggers `pyplot.clf()` and `pyplot.draw()`, but because the slider's `draw_idle()` is still pending or interfering with the canvas's state during the callback (which happens during event handling), it blocks subsequent input events. By deferring the redraw to the event loop, or ensuring it doesn't conflict with the `clf()` call, we can fix this.\n\nThe most robust approach is to ensure that `RangeSlider` (like `Slider`) respects the `drawon` flag and uses `draw_idle()` which is generally safe, but specifically for `RangeSlider`, the issue is that it triggers a redraw immediately during the `on_changed` callback while the figure state is being modified. Since `Slider` already has a similar implementation, the fix is to ensure the state updates and the `draw_idle` call are handled consistently.\n\nActually, the simplest fix is to ensure `RangeSlider` follows the pattern of other widgets by ensuring that the `draw_idle` call is not blocking or incorrectly triggered.\n\n### lib/matplotlib/widgets.py\n<<<<<<< SEARCH\n        if self.drawon:\n            self.ax.figure.canvas.draw_idle()\n        self.val = (vmin, vmax)\n        if self.eventson:\n            self._observers.process(\"changed\", (vmin, vmax))\n=======\n        self.val = (vmin, vmax)\n        if self.drawon:\n            self.ax.figure.canvas.draw_idle()\n        if self.eventson:\n            self._observers.process(\"changed\", (vmin, vmax))\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 4,
+   "style": "standard",
+   "files_shown": [
+    "lib/matplotlib/figure.py",
+    "lib/matplotlib/widgets.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/lib/matplotlib/widgets.py b/lib/matplotlib/widgets.py\n--- a/lib/matplotlib/widgets.py\n+++ b/lib/matplotlib/widgets.py\n@@ -540,7 +540,8 @@\n \n         elif ((event.name == 'button_release_event') or\n               (event.name == 'button_press_event' and\n-               event.inaxes != self.ax)):\n+               event.inaxes != self.ax) or\n+              (self.ax.figure is None)):\n             self.drag_active = False\n             event.canvas.release_mouse(self.ax)\n             return\n@@ -878,7 +879,7 @@\n \n         elif (event.name == \"button_release_event\") or (\n             event.name == \"button_press_event\" and event.inaxes != self.ax\n-        ):\n+        ) or (self.ax.figure is None):\n             self.drag_active = False\n             event.canvas.release_mouse(self.ax)\n             self._active_handle = None\n",
+   "changed_files": [
+    "lib/matplotlib/widgets.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "lib/matplotlib/tests/test_patchforge_issue.py::test_range_slider_callback_blocks_input"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n___________________ test_range_slider_callback_blocks_input ____________________\nlib/matplotlib/tests/test_patchforge_issue.py:39: in test_range_slider_callback_blocks_input\n    new_slider = [w for w in fig.axes[0].get_children() if isinstance(w, widgets.RangeSlider)][0]\nE   IndexError: list index out of range",
+   "revises": null,
+   "replies": [
+    "The issue occurs because the `RangeSlider` (and `Slider`) widget captures the mouse when a click is detected in `_update`, and in the provided reproduction code, `pyplot.clf()` is called in the `on_changed` callback while the mouse is still being held down. This destroys the `Axes` and the `RangeSlider` object, causing the `button_release_event` to never reach the `RangeSlider` to release the mouse grab, effectively blocking input to other widgets in the figure.\n\nThe fix is to ensure the mouse is released when the widget is removed or when the figure is cleared, or to handle the widget's removal more gracefully. Since the widget is being destroyed, we can ensure the mouse grab is released when the `AxesWidget` is \"disconnected\" or, more directly, by checking if the widget's `ax` still exists in the figure during the `_update` logic. However, a robust fix is to have the widget release the mouse if the event occurs after the widget has been effectively removed (e.g., if `self.ax` is no longer in the figure).\n\n### lib/matplotlib/widgets.py\n<<<<<<< SEARCH\n        elif ((event.name == 'button_release_event') or\n              (event.name == 'button_press_event' and\n               event.inaxes != self.ax)):\n            self.drag_active = False\n            event.canvas.release_mouse(self.ax)\n            return\n=======\n        elif ((event.name == 'button_release_event') or\n              (event.name == 'button_press_event' and\n               event.inaxes != self.ax) or\n              (self.ax.figure is None)):\n            self.drag_active = False\n            event.canvas.release_mouse(self.ax)\n            return\n>>>>>>> REPLACE\n<<<<<<< SEARCH\n        elif (event.name == \"button_release_event\") or (\n            event.name == \"button_press_event\" and event.inaxes != self.ax\n        ):\n            self.drag_active = False\n            event.canvas.release_mouse(self.ax)\n            self._active_handle = None\n            return\n=======\n        elif (event.name == \"button_release_event\") or (\n            event.name == \"button_press_event\" and event.inaxes != self.ax\n        ) or (self.ax.figure is None):\n            self.drag_active = False\n            event.canvas.release_mouse(self.ax)\n            self._active_handle = None\n            return\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 5,
+   "style": "minimal",
+   "files_shown": [
+    "lib/matplotlib/pyplot.py",
+    "lib/matplotlib/widgets.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/lib/matplotlib/widgets.py b/lib/matplotlib/widgets.py\n--- a/lib/matplotlib/widgets.py\n+++ b/lib/matplotlib/widgets.py\n@@ -961,10 +961,10 @@\n             self._handles[1].set_xdata([vmax])\n \n         self.valtext.set_text(self._format((vmin, vmax)))\n+        self.val = (vmin, vmax)\n \n         if self.drawon:\n             self.ax.figure.canvas.draw_idle()\n-        self.val = (vmin, vmax)\n         if self.eventson:\n             self._observers.process(\"changed\", (vmin, vmax))\n \n",
+   "changed_files": [
+    "lib/matplotlib/widgets.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "lib/matplotlib/tests/test_patchforge_issue.py::test_range_slider_callback_blocks_input"
+   ],
+   "votes": 2,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n___________________ test_range_slider_callback_blocks_input ____________________\nlib/matplotlib/tests/test_patchforge_issue.py:39: in test_range_slider_callback_blocks_input\n    new_slider = [w for w in fig.axes[0].get_children() if isinstance(w, widgets.RangeSlider)][0]\nE   IndexError: list index out of range",
+   "revises": 3,
+   "replies": [
+    "The issue is that `clf()` removes all artists from the Axes, including the widgets themselves (their patches and text objects), and since `RangeSlider.set_val` calls `draw_idle`, the canvas attempts to redraw an invalid state, or the widget loses its connection to the canvas events. The fix is to ensure the widget's internal state (`self.val`) is updated *before* any `draw_idle` call and that the widget properly handles the canvas redraw triggered by the callback.\n\nHere is the fix:\n\n### lib/matplotlib/widgets.py\n<<<<<<< SEARCH\n        self.valtext.set_text(self._format((vmin, vmax)))\n\n        if self.drawon:\n            self.ax.figure.canvas.draw_idle()\n        self.val = (vmin, vmax)\n        if self.eventson:\n            self._observers.process(\"changed\", (vmin, vmax))\n=======\n        self.valtext.set_text(self._format((vmin, vmax)))\n        self.val = (vmin, vmax)\n\n        if self.drawon:\n            self.ax.figure.canvas.draw_idle()\n        if self.eventson:\n            self._observers.process(\"changed\", (vmin, vmax))\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  }
+ ],
+ "chosen": 2,
+ "confidence": "medium",
+ "reason": "breaks no existing test; a model preferred it to 3 other patches that tests cannot rule out",
+ "patch": "diff --git a/lib/matplotlib/widgets.py b/lib/matplotlib/widgets.py\n--- a/lib/matplotlib/widgets.py\n+++ b/lib/matplotlib/widgets.py\n@@ -541,8 +541,9 @@\n         elif ((event.name == 'button_release_event') or\n               (event.name == 'button_press_event' and\n                event.inaxes != self.ax)):\n+            if self.drag_active:\n+                event.canvas.release_mouse(self.ax)\n             self.drag_active = False\n-            event.canvas.release_mouse(self.ax)\n             return\n         if self.orientation == 'vertical':\n             val = self._value_in_bounds(event.ydata)\n@@ -879,8 +880,9 @@\n         elif (event.name == \"button_release_event\") or (\n             event.name == \"button_press_event\" and event.inaxes != self.ax\n         ):\n+            if self.drag_active:\n+                event.canvas.release_mouse(self.ax)\n             self.drag_active = False\n-            event.canvas.release_mouse(self.ax)\n             self._active_handle = None\n             return\n \n",
+ "notes": [
+  "The corrected test for the issue does not show the bug; keeping the first one."
+ ],
+ "model_calls": 10,
+ "input_tokens": 255617,
+ "output_tokens": 3375,
+ "seconds": 1043.6,
+ "complete": true,
+ "engine": "137e142",
+ "official": null
+}

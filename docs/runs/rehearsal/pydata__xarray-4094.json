@@ -1,0 +1,212 @@
+{
+ "instance_id": "pydata__xarray-4094",
+ "model": "gemini:gemini-3.5-flash-lite + gemini:gemini-3.1-flash-lite",
+ "config": {
+  "candidates": 5,
+  "files_considered": 15,
+  "files_used": 3,
+  "edit_retries": 1,
+  "test_files": 4,
+  "issue_test_tries": 2,
+  "second_attempts": 1,
+  "baseline_runs": 2,
+  "num_ctx": 65536,
+  "max_tokens": 16384,
+  "temperature": 0.8
+ },
+ "ranked_files": [
+  "xarray/util/print_versions.py",
+  "xarray/core/dataset.py",
+  "xarray/core/dataarray.py",
+  "xarray/backends/api.py",
+  "xarray/core/merge.py",
+  "xarray/core/variable.py",
+  "xarray/core/concat.py",
+  "xarray/core/combine.py",
+  "xarray/core/computation.py",
+  "xarray/core/missing.py"
+ ],
+ "picked": [
+  "xarray/core/dataarray.py::DataArray.to_unstacked_dataset"
+ ],
+ "test_files": [
+  "xarray/tests/test_dataarray.py",
+  "xarray/tests/test_print_versions.py",
+  "xarray/tests/test_dataset.py",
+  "xarray/tests/test_backends.py"
+ ],
+ "issue_test": "import numpy as np\nimport pytest\nimport xarray as xr\n\n\ndef test_to_unstacked_dataset_single_dim():\n    arr = xr.DataArray(\n        np.arange(3),\n        coords=[(\"x\", [0, 1, 2])],\n    )\n    data = xr.Dataset({\"a\": arr, \"b\": arr})\n    stacked = data.to_stacked_array(\"y\", sample_dims=[\"x\"])\n    unstacked = stacked.to_unstacked_dataset(\"y\")\n    assert data.identical(unstacked)\n",
+ "candidates": [
+  {
+   "index": 0,
+   "style": "minimal",
+   "files_shown": [
+    "xarray/core/dataarray.py"
+   ],
+   "model": "gemini:gemini-3.5-flash-lite",
+   "diff": "diff --git a/xarray/core/dataarray.py b/xarray/core/dataarray.py\n--- a/xarray/core/dataarray.py\n+++ b/xarray/core/dataarray.py\n@@ -1961,7 +1961,11 @@\n         # pull variables out of datarray\n         data_dict = {}\n         for k in variables:\n-            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)\n+            data_dict[k] = self.sel({variable_dim: k}).squeeze(\n+                drop=True\n+            )\n+            if data_dict[k].ndim == 0:\n+                data_dict[k] = data_dict[k].expand_dims(variable_dim)\n \n         # unstacked dataset\n         return Dataset(data_dict)\n",
+   "changed_files": [
+    "xarray/core/dataarray.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "xarray/tests/test_patchforge_issue.py::test_to_unstacked_dataset_single_dim"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n_____________________ test_to_unstacked_dataset_single_dim _____________________\nxarray/tests/test_patchforge_issue.py:13: in test_to_unstacked_dataset_single_dim\n    unstacked = stacked.to_unstacked_dataset(\"y\")\nxarray/core/dataarray.py:1971: in to_unstacked_dataset\n    return Dataset(data_dict)\nxarray/core/dataset.py:543: in __init__\n    variables, coord_names, dims, indexes, _ = merge_data_and_coords(\nxarray/core/merge.py:466: in merge_data_and_coords\n    return merge_core(\nxarray/core/merge.py:597: in merge_core\n    variables, out_indexes = merge_collected(collected, prioritized, compat=compat)\nxarray/core/merge.py:228: in merge_collected\n    merged_vars[name] = unique_variable(name, variables, compat)\nxarray/core/merge.py:142: in unique_variable\n    raise MergeError(\nE   xarray.core.merge.MergeError: conflicting values for variable 'y' on objects to be combined. You can skip this check by specifying compat='override'.",
+   "revises": null,
+   "replies": [
+    "The bug is caused by `.squeeze(drop=True)` dropping dimensions even when the variable has a single dimension (making it scalar/0D), which causes a `MergeError` when creating a `Dataset` from variables of mixed dimensions. The issue wants a working roundtrip for single-dim variables when using `to_stacked_array` and `to_unstacked_dataset`.\n\n### xarray/core/dataarray.py\n<<<<<<< SEARCH\n        # pull variables out of datarray\n        data_dict = {}\n        for k in variables:\n            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)\n\n        # unstacked dataset\n        return Dataset(data_dict)\n=======\n        # pull variables out of datarray\n        data_dict = {}\n        for k in variables:\n            data_dict[k] = self.sel({variable_dim: k}).squeeze(\n                drop=True\n            )\n            if data_dict[k].ndim == 0:\n                data_dict[k] = data_dict[k].expand_dims(variable_dim)\n\n        # unstacked dataset\n        return Dataset(data_dict)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 1,
+   "style": "standard",
+   "files_shown": [
+    "xarray/util/print_versions.py",
+    "xarray/core/dataarray.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/xarray/core/dataarray.py b/xarray/core/dataarray.py\n--- a/xarray/core/dataarray.py\n+++ b/xarray/core/dataarray.py\n@@ -1961,7 +1961,7 @@\n         # pull variables out of datarray\n         data_dict = {}\n         for k in variables:\n-            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)\n+            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=variable_dim)\n \n         # unstacked dataset\n         return Dataset(data_dict)\n",
+   "changed_files": [
+    "xarray/core/dataarray.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "xarray/tests/test_patchforge_issue.py::test_to_unstacked_dataset_single_dim"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n_____________________ test_to_unstacked_dataset_single_dim _____________________\nxarray/tests/test_patchforge_issue.py:13: in test_to_unstacked_dataset_single_dim\n    unstacked = stacked.to_unstacked_dataset(\"y\")\nxarray/core/dataarray.py:1967: in to_unstacked_dataset\n    return Dataset(data_dict)\nxarray/core/dataset.py:543: in __init__\n    variables, coord_names, dims, indexes, _ = merge_data_and_coords(\nxarray/core/merge.py:466: in merge_data_and_coords\n    return merge_core(\nxarray/core/merge.py:597: in merge_core\n    variables, out_indexes = merge_collected(collected, prioritized, compat=compat)\nxarray/core/merge.py:228: in merge_collected\n    merged_vars[name] = unique_variable(name, variables, compat)\nxarray/core/merge.py:142: in unique_variable\n    raise MergeError(\nE   xarray.core.merge.MergeError: conflicting values for variable 'y' on objects to be combined. You can skip this check by specifying compat='override'.",
+   "revises": null,
+   "replies": [
+    "The issue occurs because `to_unstacked_dataset` attempts to use `squeeze(drop=True)` on the slices of the DataArray. When the underlying variable has only a single dimension (which is the dimension being unstacked), `squeeze(drop=True)` results in a scalar DataArray, which cannot be easily merged into the resulting Dataset, leading to the reported `MergeError`.\n\nThe fix ensures that we handle the case where the resulting slice is already a scalar by converting it to a zero-dimensional DataArray or ensuring it matches the expected structure, but the simplest approach is to check if the selection results in a scalar and ensure it remains a valid DataArray or value that can be assigned to the dataset. Actually, simply removing `.squeeze(drop=True)` or adjusting it so it doesn't drop the last dimension when it's the only one is the standard approach to fix this.\n\n### xarray/core/dataarray.py\n<<<<<<< SEARCH\n        # pull variables out of datarray\n        data_dict = {}\n        for k in variables:\n            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)\n\n        # unstacked dataset\n        return Dataset(data_dict)\n=======\n        # pull variables out of datarray\n        data_dict = {}\n        for k in variables:\n            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=variable_dim)\n\n        # unstacked dataset\n        return Dataset(data_dict)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 2,
+   "style": "thorough",
+   "files_shown": [
+    "xarray/core/dataarray.py"
+   ],
+   "model": "gemini:gemini-3.5-flash-lite",
+   "diff": "diff --git a/xarray/core/dataarray.py b/xarray/core/dataarray.py\n--- a/xarray/core/dataarray.py\n+++ b/xarray/core/dataarray.py\n@@ -1961,7 +1961,7 @@\n         # pull variables out of datarray\n         data_dict = {}\n         for k in variables:\n-            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)\n+            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=False)\n \n         # unstacked dataset\n         return Dataset(data_dict)\n",
+   "changed_files": [
+    "xarray/core/dataarray.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "xarray/tests/test_patchforge_issue.py::test_to_unstacked_dataset_single_dim"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n_____________________ test_to_unstacked_dataset_single_dim _____________________\nxarray/tests/test_patchforge_issue.py:13: in test_to_unstacked_dataset_single_dim\n    unstacked = stacked.to_unstacked_dataset(\"y\")\nxarray/core/dataarray.py:1967: in to_unstacked_dataset\n    return Dataset(data_dict)\nxarray/core/dataset.py:543: in __init__\n    variables, coord_names, dims, indexes, _ = merge_data_and_coords(\nxarray/core/merge.py:466: in merge_data_and_coords\n    return merge_core(\nxarray/core/merge.py:597: in merge_core\n    variables, out_indexes = merge_collected(collected, prioritized, compat=compat)\nxarray/core/merge.py:228: in merge_collected\n    merged_vars[name] = unique_variable(name, variables, compat)\nxarray/core/merge.py:142: in unique_variable\n    raise MergeError(\nE   xarray.core.merge.MergeError: conflicting values for variable 'y' on objects to be combined. You can skip this check by specifying compat='override'.",
+   "revises": null,
+   "replies": [
+    "For single-dimension variables, `to_unstacked_dataset` fails because selecting a level value with `.sel()` returns a 0-dimensional array, and `.squeeze(drop=True)` then squeezes away the remaining dimension entirely when the variable only has that single dimension. Using `drop=False` prevents dropping the necessary dimension when it is the only one present.\n\nHere is the fix:\n\n### xarray/core/dataarray.py\n<<<<<<< SEARCH\n        # pull variables out of datarray\n        data_dict = {}\n        for k in variables:\n            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)\n\n        # unstacked dataset\n=======\n        # pull variables out of datarray\n        data_dict = {}\n        for k in variables:\n            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=False)\n\n        # unstacked dataset\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 3,
+   "style": "minimal",
+   "files_shown": [
+    "xarray/core/dataset.py",
+    "xarray/core/dataarray.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/xarray/core/dataarray.py b/xarray/core/dataarray.py\n--- a/xarray/core/dataarray.py\n+++ b/xarray/core/dataarray.py\n@@ -1961,7 +1961,10 @@\n         # pull variables out of datarray\n         data_dict = {}\n         for k in variables:\n-            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)\n+            # We drop coordinates that are NaN in the index level being unstacked\n+            # to handle variables that didn't originally have this dimension.\n+            data = self.sel({variable_dim: k}).dropna(dim=variable_dim, how=\"all\")\n+            data_dict[k] = data.squeeze(drop=True)\n \n         # unstacked dataset\n         return Dataset(data_dict)\n",
+   "changed_files": [
+    "xarray/core/dataarray.py"
+   ],
+   "error": "",
+   "broken_tests": [
+    "xarray/tests/test_dataset.py::TestDataset::test_to_stacked_array_to_unstacked_dataset",
+    "xarray/tests/test_dataset.py::TestDataset::test_to_stacked_array_to_unstacked_dataset_different_dimension"
+   ],
+   "fixes_issue": false,
+   "issue_failures": [
+    "xarray/tests/test_patchforge_issue.py::test_to_unstacked_dataset_single_dim"
+   ],
+   "votes": 1,
+   "feedback": "These tests passed before the patch and fail with it. A test that demands the very behaviour the issue wants changed is out of date; all others must keep passing:\n\nFAILURES ===================================\n____________ TestDataset.test_to_stacked_array_to_unstacked_dataset ____________\nxarray/tests/test_dataset.py:3040: in test_to_stacked_array_to_unstacked_dataset\n    x = y.to_unstacked_dataset(\"features\")\nxarray/core/dataarray.py:1966: in to_unstacked_dataset\n    data = self.sel({variable_dim: k}).dropna(dim=variable_dim, how=\"all\")\nxarray/core/dataarray.py:2109: in dropna\n    ds = self._to_temp_dataset().dropna(dim, how=how, thresh=thresh)\nxarray/core/dataset.py:3959: in dropna\n    raise ValueError(\"%s must be a single dataset dimension\" % dim)\nE   ValueError: variable must be a single dataset dimension\n__ TestDataset.test_to_stacked_array_to_unstacked_dataset_different_dimension __\nxarray/tests/test_dataset.py:3055: in test_to_stacked_array_to_unstacked_dataset_different_dimension\n    x = y.to_unstacked_dataset(\"features\")\nxarray/core/dataarray.py:1966: in to_unstacked_dataset\n    data = self.sel({variable_dim: k}).dropna(dim=variable_dim, how=\"all\")\nxarray/core/dataarray.py:2109: in dropna\n    ds = self._to_temp_dataset().dropna(dim, how=how, thresh=thresh)\nxarray/core/dataset.py:3959: in dropna\n    raise ValueError(\"%s must be a single dataset dimension\" % dim)\nE   ValueError: variable must be a single dataset dimension",
+   "revises": null,
+   "replies": [
+    "The bug occurs in `to_unstacked_dataset` because it iterates over all variables in the `MultiIndex` levels and uses `.sel()` to extract them from the `DataArray`. When a variable was originally a single-dimension array (e.g., just `x`), `to_stacked_array` adds a `NaN` coordinate for the missing dimension (e.g., `y`), resulting in a `MultiIndex` where some levels contain `NaN`s. When `to_unstacked_dataset` attempts to `sel` using these `NaN` values, it fails if the underlying dimension was not actually present (or if the selection logic is too strict). The fix is to ensure that when we extract variables from the stacked array, we drop any singleton dimensions that were introduced by the stacking process.\n\n### xarray/core/dataarray.py\n<<<<<<< SEARCH\n        # pull variables out of datarray\n        data_dict = {}\n        for k in variables:\n            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)\n\n        # unstacked dataset\n=======\n        # pull variables out of datarray\n        data_dict = {}\n        for k in variables:\n            # We drop coordinates that are NaN in the index level being unstacked\n            # to handle variables that didn't originally have this dimension.\n            data = self.sel({variable_dim: k}).dropna(dim=variable_dim, how=\"all\")\n            data_dict[k] = data.squeeze(drop=True)\n\n        # unstacked dataset\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 4,
+   "style": "standard",
+   "files_shown": [
+    "xarray/core/dataarray.py"
+   ],
+   "model": "gemini:gemini-3.5-flash-lite",
+   "diff": "diff --git a/xarray/core/dataarray.py b/xarray/core/dataarray.py\n--- a/xarray/core/dataarray.py\n+++ b/xarray/core/dataarray.py\n@@ -1961,7 +1961,7 @@\n         # pull variables out of datarray\n         data_dict = {}\n         for k in variables:\n-            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)\n+            data_dict[k] = self.sel({variable_dim: k}).drop_vars(variable_dim)\n \n         # unstacked dataset\n         return Dataset(data_dict)\n",
+   "changed_files": [
+    "xarray/core/dataarray.py"
+   ],
+   "error": "",
+   "broken_tests": [
+    "xarray/tests/test_dataset.py::TestDataset::test_to_stacked_array_to_unstacked_dataset",
+    "xarray/tests/test_dataset.py::TestDataset::test_to_stacked_array_to_unstacked_dataset_different_dimension"
+   ],
+   "fixes_issue": false,
+   "issue_failures": [
+    "xarray/tests/test_patchforge_issue.py::test_to_unstacked_dataset_single_dim"
+   ],
+   "votes": 1,
+   "feedback": "These tests passed before the patch and fail with it. A test that demands the very behaviour the issue wants changed is out of date; all others must keep passing:\n\nFAILURES ===================================\n____________ TestDataset.test_to_stacked_array_to_unstacked_dataset ____________\nxarray/tests/test_dataset.py:3040: in test_to_stacked_array_to_unstacked_dataset\n    x = y.to_unstacked_dataset(\"features\")\nxarray/core/dataarray.py:1964: in to_unstacked_dataset\n    data_dict[k] = self.sel({variable_dim: k}).drop_vars(variable_dim)\nxarray/core/dataarray.py:2031: in drop_vars\n    ds = self._to_temp_dataset().drop_vars(names, errors=errors)\nxarray/core/dataset.py:3723: in drop_vars\n    self._assert_all_in_dataset(names)\nxarray/core/dataset.py:3693: in _assert_all_in_dataset\n    raise ValueError(\nE   ValueError: One or more of the specified variables cannot be found in this dataset\n__ TestDataset.test_to_stacked_array_to_unstacked_dataset_different_dimension __\nxarray/tests/test_dataset.py:3055: in test_to_stacked_array_to_unstacked_dataset_different_dimension\n    x = y.to_unstacked_dataset(\"features\")\nxarray/core/dataarray.py:1964: in to_unstacked_dataset\n    data_dict[k] = self.sel({variable_dim: k}).drop_vars(variable_dim)\nxarray/core/dataarray.py:2031: in drop_vars\n    ds = self._to_temp_dataset().drop_vars(names, errors=errors)\nxarray/core/dataset.py:3723: in drop_vars\n    self._assert_all_in_dataset(names)\nxarray/core/dataset.py:3693: in _assert_all_in_dataset\n    raise ValueError(\nE   ValueError: One or more of the specified variables cannot be found in this dataset",
+   "revises": null,
+   "replies": [
+    "When variables have a single dimension, `self.sel({variable_dim: k})` returns a 0-dimensional DataArray. Calling `.squeeze(drop=True)` on it removes all dimensions (including singleton dimensions if any), causing all variables to collapse to scalar values with conflicting names when building the Dataset, leading to a `MergeError`.\n\nHere is the fix to preserve the correct dimension when unstacking single-dimension variables:\n\n### xarray/core/dataarray.py\n<<<<<<< SEARCH\n        # pull variables out of datarray\n        data_dict = {}\n        for k in variables:\n            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)\n\n        # unstacked dataset\n=======\n        # pull variables out of datarray\n        data_dict = {}\n        for k in variables:\n            data_dict[k] = self.sel({variable_dim: k}).drop_vars(variable_dim)\n\n        # unstacked dataset\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 5,
+   "style": "standard",
+   "files_shown": [
+    "xarray/util/print_versions.py",
+    "xarray/core/dataarray.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/xarray/core/dataarray.py b/xarray/core/dataarray.py\n--- a/xarray/core/dataarray.py\n+++ b/xarray/core/dataarray.py\n@@ -1961,7 +1961,10 @@\n         # pull variables out of datarray\n         data_dict = {}\n         for k in variables:\n-            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)\n+            data = self.sel({variable_dim: k}).squeeze(drop=True)\n+            if variable_dim in data.coords:\n+                data = data.drop(variable_dim)\n+            data_dict[k] = data\n \n         # unstacked dataset\n         return Dataset(data_dict)\n",
+   "changed_files": [
+    "xarray/core/dataarray.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "xarray/tests/test_patchforge_issue.py::test_to_unstacked_dataset_single_dim"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n_____________________ test_to_unstacked_dataset_single_dim _____________________\nxarray/tests/test_patchforge_issue.py:13: in test_to_unstacked_dataset_single_dim\n    unstacked = stacked.to_unstacked_dataset(\"y\")\nxarray/core/dataarray.py:1970: in to_unstacked_dataset\n    return Dataset(data_dict)\nxarray/core/dataset.py:543: in __init__\n    variables, coord_names, dims, indexes, _ = merge_data_and_coords(\nxarray/core/merge.py:466: in merge_data_and_coords\n    return merge_core(\nxarray/core/merge.py:597: in merge_core\n    variables, out_indexes = merge_collected(collected, prioritized, compat=compat)\nxarray/core/merge.py:228: in merge_collected\n    merged_vars[name] = unique_variable(name, variables, compat)\nxarray/core/merge.py:142: in unique_variable\n    raise MergeError(\nE   xarray.core.merge.MergeError: conflicting values for variable 'y' on objects to be combined. You can skip this check by specifying compat='override'.",
+   "revises": 1,
+   "replies": [
+    "The `squeeze(drop=variable_dim)` operation is not sufficient to remove the dimension if it is a scalar (i.e., when the variable was single-dimensional), causing the `Dataset` constructor to attempt a merge of conflicting coordinate variables that still contain the dimension. By using `squeeze(drop=True)` but explicitly dropping the variable dimension from the coordinate dictionary *before* creating the `Dataset`, we avoid the `MergeError`.\n\nHere is the fix:\n\n### xarray/core/dataarray.py\n<<<<<<< SEARCH\n        # pull variables out of datarray\n        data_dict = {}\n        for k in variables:\n            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)\n\n        # unstacked dataset\n        return Dataset(data_dict)\n=======\n        # pull variables out of datarray\n        data_dict = {}\n        for k in variables:\n            data = self.sel({variable_dim: k}).squeeze(drop=True)\n            if variable_dim in data.coords:\n                data = data.drop(variable_dim)\n            data_dict[k] = data\n\n        # unstacked dataset\n        return Dataset(data_dict)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  }
+ ],
+ "chosen": 0,
+ "confidence": "medium",
+ "reason": "breaks no existing test; a model preferred it to 3 other patches that tests cannot rule out",
+ "patch": "diff --git a/xarray/core/dataarray.py b/xarray/core/dataarray.py\n--- a/xarray/core/dataarray.py\n+++ b/xarray/core/dataarray.py\n@@ -1961,7 +1961,11 @@\n         # pull variables out of datarray\n         data_dict = {}\n         for k in variables:\n-            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)\n+            data_dict[k] = self.sel({variable_dim: k}).squeeze(\n+                drop=True\n+            )\n+            if data_dict[k].ndim == 0:\n+                data_dict[k] = data_dict[k].expand_dims(variable_dim)\n \n         # unstacked dataset\n         return Dataset(data_dict)\n",
+ "notes": [],
+ "model_calls": 10,
+ "input_tokens": 219945,
+ "output_tokens": 1992,
+ "seconds": 1039.3,
+ "complete": true,
+ "engine": "137e142",
+ "official": null
+}

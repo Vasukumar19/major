@@ -1,0 +1,173 @@
+{
+ "instance_id": "astropy__astropy-6938",
+ "model": "gemini:gemini-3.5-flash-lite + gemini:gemini-3.1-flash-lite",
+ "config": {
+  "candidates": 5,
+  "files_considered": 15,
+  "files_used": 3,
+  "edit_retries": 1,
+  "test_files": 4,
+  "issue_test_tries": 2,
+  "second_attempts": 1,
+  "baseline_runs": 2,
+  "num_ctx": 65536,
+  "max_tokens": 16384,
+  "temperature": 0.8
+ },
+ "ranked_files": [
+  "astropy/io/fits/fitsrec.py",
+  "astropy/io/fits/util.py",
+  "astropy/io/fits/column.py",
+  "astropy/io/fits/card.py",
+  "astropy/io/fits/hdu/table.py",
+  "astropy/io/fits/header.py",
+  "astropy/io/fits/hdu/base.py",
+  "astropy/wcs/wcs.py",
+  "astropy/table/column.py",
+  "astropy/table/table.py"
+ ],
+ "picked": [
+  "astropy/io/fits/fitsrec.py::FITS_rec._convert_ascii"
+ ],
+ "test_files": [
+  "astropy/io/fits/tests/test_header.py",
+  "astropy/io/fits/tests/test_util.py",
+  "astropy/io/fits/tests/test_table.py",
+  "astropy/io/fits/tests/test_image.py"
+ ],
+ "issue_test": "",
+ "candidates": [
+  {
+   "index": 0,
+   "style": "minimal",
+   "files_shown": [
+    "astropy/io/fits/fitsrec.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/astropy/io/fits/fitsrec.py b/astropy/io/fits/fitsrec.py\n--- a/astropy/io/fits/fitsrec.py\n+++ b/astropy/io/fits/fitsrec.py\n@@ -1261,7 +1261,8 @@\n \n         # Replace exponent separator in floating point numbers\n         if 'D' in format:\n-            output_field.replace(encode_ascii('E'), encode_ascii('D'))\n+            output_field[:] = np.char.replace(output_field, encode_ascii('E'),\n+                                              encode_ascii('D'))\n \n \n def _get_recarray_field(array, key):\n",
+   "changed_files": [
+    "astropy/io/fits/fitsrec.py"
+   ],
+   "error": "",
+   "broken_tests": null,
+   "fixes_issue": null,
+   "issue_failures": [],
+   "votes": 3,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The issue is that `np.char.replace` (or `chararray.replace`) returns a new array rather than modifying the array in-place, so the original `output_field` remains unchanged. The fix is to assign the result of the `replace` operation back to `output_field`.\n\n### astropy/io/fits/fitsrec.py\n<<<<<<< SEARCH\n        # Replace exponent separator in floating point numbers\n        if 'D' in format:\n            output_field.replace(encode_ascii('E'), encode_ascii('D'))\n=======\n        # Replace exponent separator in floating point numbers\n        if 'D' in format:\n            output_field[:] = np.char.replace(output_field, encode_ascii('E'),\n                                              encode_ascii('D'))\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 1,
+   "style": "standard",
+   "files_shown": [
+    "astropy/io/fits/fitsrec.py"
+   ],
+   "model": "gemini:gemini-3.5-flash-lite",
+   "diff": "diff --git a/astropy/io/fits/fitsrec.py b/astropy/io/fits/fitsrec.py\n--- a/astropy/io/fits/fitsrec.py\n+++ b/astropy/io/fits/fitsrec.py\n@@ -1261,7 +1261,9 @@\n \n         # Replace exponent separator in floating point numbers\n         if 'D' in format:\n-            output_field.replace(encode_ascii('E'), encode_ascii('D'))\n+            output_field[:] = np.char.replace(\n+                output_field, encode_ascii('E'), encode_ascii('D')\n+            )\n \n \n def _get_recarray_field(array, key):\n",
+   "changed_files": [
+    "astropy/io/fits/fitsrec.py"
+   ],
+   "error": "",
+   "broken_tests": null,
+   "fixes_issue": null,
+   "issue_failures": [],
+   "votes": 3,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The issue is caused by calling `output_field.replace(...)` which returns a copy instead of modifying `output_field` in-place on `chararray`, and because `np.char.replace` should be used instead to update the array in-place or assign back the result. The fix applies `np.char.replace` and assigns it back to `output_field`.\n\n### astropy/io/fits/fitsrec.py\n<<<<<<< SEARCH\n        # Replace exponent separator in floating point numbers\n        if 'D' in format:\n            output_field.replace(encode_ascii('E'), encode_ascii('D'))\n=======\n        # Replace exponent separator in floating point numbers\n        if 'D' in format:\n            output_field[:] = np.char.replace(\n                output_field, encode_ascii('E'), encode_ascii('D')\n            )\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 2,
+   "style": "thorough",
+   "files_shown": [
+    "astropy/io/fits/fitsrec.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/astropy/io/fits/fitsrec.py b/astropy/io/fits/fitsrec.py\n--- a/astropy/io/fits/fitsrec.py\n+++ b/astropy/io/fits/fitsrec.py\n@@ -1261,7 +1261,8 @@\n \n         # Replace exponent separator in floating point numbers\n         if 'D' in format:\n-            output_field.replace(encode_ascii('E'), encode_ascii('D'))\n+            output_field[:] = np.char.replace(output_field, encode_ascii('E'),\n+                                              encode_ascii('D'))\n \n \n def _get_recarray_field(array, key):\n",
+   "changed_files": [
+    "astropy/io/fits/fitsrec.py"
+   ],
+   "error": "",
+   "broken_tests": null,
+   "fixes_issue": null,
+   "issue_failures": [],
+   "votes": 3,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The issue is that `numpy.chararray.replace` returns a copy of the array rather than modifying it in-place. Consequently, the original `output_field` remains unchanged, and the intended replacement of the exponent separator 'E' with 'D' is lost.\n\nTo fix this, the result of the `replace` operation must be assigned back to the `output_field`.\n\n### astropy/io/fits/fitsrec.py\n<<<<<<< SEARCH\n        # Replace exponent separator in floating point numbers\n        if 'D' in format:\n            output_field.replace(encode_ascii('E'), encode_ascii('D'))\n=======\n        # Replace exponent separator in floating point numbers\n        if 'D' in format:\n            output_field[:] = np.char.replace(output_field, encode_ascii('E'),\n                                              encode_ascii('D'))\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 3,
+   "style": "minimal",
+   "files_shown": [
+    "astropy/io/fits/util.py",
+    "astropy/io/fits/fitsrec.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/astropy/io/fits/fitsrec.py b/astropy/io/fits/fitsrec.py\n--- a/astropy/io/fits/fitsrec.py\n+++ b/astropy/io/fits/fitsrec.py\n@@ -1261,7 +1261,8 @@\n \n         # Replace exponent separator in floating point numbers\n         if 'D' in format:\n-            output_field.replace(encode_ascii('E'), encode_ascii('D'))\n+            output_field[:] = output_field.replace(encode_ascii('E'),\n+                                                   encode_ascii('D'))\n \n \n def _get_recarray_field(array, key):\n",
+   "changed_files": [
+    "astropy/io/fits/fitsrec.py"
+   ],
+   "error": "",
+   "broken_tests": null,
+   "fixes_issue": null,
+   "issue_failures": [],
+   "votes": 2,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The issue is that `numpy.chararray.replace` returns a new array and does not modify the original in-place, meaning the line `output_field.replace(...)` currently has no effect. The fix is to assign the result of the `replace` operation back to `output_field`.\n\n### astropy/io/fits/fitsrec.py\n<<<<<<< SEARCH\n        # Replace exponent separator in floating point numbers\n        if 'D' in format:\n            output_field.replace(encode_ascii('E'), encode_ascii('D'))\n=======\n        # Replace exponent separator in floating point numbers\n        if 'D' in format:\n            output_field[:] = output_field.replace(encode_ascii('E'),\n                                                   encode_ascii('D'))\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 4,
+   "style": "standard",
+   "files_shown": [
+    "astropy/io/fits/column.py",
+    "astropy/io/fits/fitsrec.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/astropy/io/fits/fitsrec.py b/astropy/io/fits/fitsrec.py\n--- a/astropy/io/fits/fitsrec.py\n+++ b/astropy/io/fits/fitsrec.py\n@@ -1261,7 +1261,8 @@\n \n         # Replace exponent separator in floating point numbers\n         if 'D' in format:\n-            output_field.replace(encode_ascii('E'), encode_ascii('D'))\n+            output_field[:] = output_field.replace(encode_ascii('E'),\n+                                                   encode_ascii('D'))\n \n \n def _get_recarray_field(array, key):\n",
+   "changed_files": [
+    "astropy/io/fits/fitsrec.py"
+   ],
+   "error": "",
+   "broken_tests": null,
+   "fixes_issue": null,
+   "issue_failures": [],
+   "votes": 2,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The `replace` method on `numpy.chararray` returns a copy rather than modifying the array in-place, meaning the original `output_field` remains unchanged. To fix this, the result of the `replace` operation should be assigned back to `output_field`.\n\n### astropy/io/fits/fitsrec.py\n<<<<<<< SEARCH\n        # Replace exponent separator in floating point numbers\n        if 'D' in format:\n            output_field.replace(encode_ascii('E'), encode_ascii('D'))\n=======\n        # Replace exponent separator in floating point numbers\n        if 'D' in format:\n            output_field[:] = output_field.replace(encode_ascii('E'),\n                                                   encode_ascii('D'))\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  }
+ ],
+ "chosen": 3,
+ "confidence": "low",
+ "reason": "a model preferred it to 1 other patches that tests cannot rule out",
+ "patch": "diff --git a/astropy/io/fits/fitsrec.py b/astropy/io/fits/fitsrec.py\n--- a/astropy/io/fits/fitsrec.py\n+++ b/astropy/io/fits/fitsrec.py\n@@ -1261,7 +1261,8 @@\n \n         # Replace exponent separator in floating point numbers\n         if 'D' in format:\n-            output_field.replace(encode_ascii('E'), encode_ascii('D'))\n+            output_field[:] = output_field.replace(encode_ascii('E'),\n+                                                   encode_ascii('D'))\n \n \n def _get_recarray_field(array, key):\n",
+ "notes": [
+  "No existing test passes on the original code: usage: pytest.py [options] [file_or_dir] [file_or_dir] [...] pytest.py: error: unrecognized arguments: --show-capture=no inifile: /testbed/setup.cfg rootdir: /testbed",
+  "No test written from the issue fails on the original code; choosing without one."
+ ],
+ "model_calls": 9,
+ "input_tokens": 118627,
+ "output_tokens": 1671,
+ "seconds": 1058.6,
+ "complete": true,
+ "engine": "137e142",
+ "official": null
+}

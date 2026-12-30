@@ -1,0 +1,170 @@
+{
+ "instance_id": "scikit-learn__scikit-learn-14894",
+ "model": "gemini:gemini-3.5-flash-lite + gemini:gemini-3.1-flash-lite",
+ "config": {
+  "candidates": 5,
+  "files_considered": 15,
+  "files_used": 3,
+  "edit_retries": 1,
+  "test_files": 4,
+  "issue_test_tries": 2,
+  "second_attempts": 1,
+  "baseline_runs": 2,
+  "num_ctx": 65536,
+  "max_tokens": 16384,
+  "temperature": 0.8
+ },
+ "ranked_files": [
+  "sklearn/svm/base.py",
+  "sklearn/svm/classes.py",
+  "sklearn/utils/_show_versions.py",
+  "sklearn/linear_model/logistic.py",
+  "sklearn/linear_model/ridge.py",
+  "sklearn/kernel_ridge.py",
+  "sklearn/kernel_approximation.py",
+  "sklearn/linear_model/stochastic_gradient.py",
+  "sklearn/decomposition/kernel_pca.py",
+  "sklearn/utils/estimator_checks.py"
+ ],
+ "picked": [
+  "sklearn/svm/base.py::BaseLibSVM._sparse_fit"
+ ],
+ "test_files": [
+  "sklearn/svm/tests/test_svm.py",
+  "sklearn/utils/tests/test_show_versions.py",
+  "sklearn/svm/tests/test_sparse.py",
+  "sklearn/utils/tests/test_pprint.py"
+ ],
+ "issue_test": "import numpy as np\nimport scipy.sparse as sp\nimport pytest\nfrom sklearn.svm import SVR\n\ndef test_sparse_svr_empty_support_vectors():\n    \"\"\"\n    Regression test for ZeroDivisionError in _sparse_fit when support_vectors_ is empty.\n    \"\"\"\n    # Data that results in no support vectors for the given parameters\n    x_train = np.array([[0, 1, 0, 0],\n                        [0, 0, 0, 1],\n                        [0, 0, 1, 0],\n                        [0, 0, 0, 1]])\n    y_train = np.array([0.04, 0.04, 0.10, 0.16])\n    \n    model = SVR(C=316.227766017, cache_size=200, coef0=0.0, degree=3, epsilon=0.1,\n                gamma=1.0, kernel='linear', max_iter=15000,\n                shrinking=True, tol=0.001, verbose=False)\n    \n    # Convert to sparse\n    xtrain_sparse = sp.csr_matrix(x_train)\n    \n    # This should not raise ZeroDivisionError\n    model.fit(xtrain_sparse, y_train)\n    \n    # Verify the expected result mentioned in the issue\n    assert sp.issparse(model.dual_coef_)\n    assert model.dual_coef_.size == 0\n",
+ "candidates": [
+  {
+   "index": 0,
+   "style": "minimal",
+   "files_shown": [
+    "sklearn/svm/base.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/sklearn/svm/base.py b/sklearn/svm/base.py\n--- a/sklearn/svm/base.py\n+++ b/sklearn/svm/base.py\n@@ -286,12 +286,15 @@\n             n_class = 1\n         n_SV = self.support_vectors_.shape[0]\n \n-        dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n-        dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n-                                     dual_coef_indices.size / n_class)\n-        self.dual_coef_ = sp.csr_matrix(\n-            (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n-            (n_class, n_SV))\n+        if n_SV == 0:\n+            self.dual_coef_ = sp.csr_matrix((n_class, 0))\n+        else:\n+            dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n+            dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n+                                         n_SV)\n+            self.dual_coef_ = sp.csr_matrix(\n+                (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n+                (n_class, n_SV))\n \n     def predict(self, X):\n         \"\"\"Perform regression on samples in X.\n",
+   "changed_files": [
+    "sklearn/svm/base.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 1,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The `ZeroDivisionError` occurs because `dual_coef_indptr` is calculated using `dual_coef_indices.size / n_class`, and when there are no support vectors, `dual_coef_indices.size` is 0, leading to a division by zero. The fix is to handle the empty case by ensuring the `indptr` is initialized correctly (e.g., as an array of zeros) when there are no support vectors.\n\n### sklearn/svm/base.py\n<<<<<<< SEARCH\n        n_SV = self.support_vectors_.shape[0]\n\n        dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n        dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n                                     dual_coef_indices.size / n_class)\n        self.dual_coef_ = sp.csr_matrix(\n            (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n            (n_class, n_SV))\n=======\n        n_SV = self.support_vectors_.shape[0]\n\n        if n_SV == 0:\n            self.dual_coef_ = sp.csr_matrix((n_class, 0))\n        else:\n            dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n            dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n                                         n_SV)\n            self.dual_coef_ = sp.csr_matrix(\n                (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n                (n_class, n_SV))\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 1,
+   "style": "standard",
+   "files_shown": [
+    "sklearn/svm/base.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/sklearn/svm/base.py b/sklearn/svm/base.py\n--- a/sklearn/svm/base.py\n+++ b/sklearn/svm/base.py\n@@ -286,12 +286,15 @@\n             n_class = 1\n         n_SV = self.support_vectors_.shape[0]\n \n-        dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n-        dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n-                                     dual_coef_indices.size / n_class)\n-        self.dual_coef_ = sp.csr_matrix(\n-            (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n-            (n_class, n_SV))\n+        if n_SV == 0:\n+            self.dual_coef_ = sp.csr_matrix((n_class, 0))\n+        else:\n+            dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n+            dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n+                                         dual_coef_indices.size // n_class)\n+            self.dual_coef_ = sp.csr_matrix(\n+                (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n+                (n_class, n_SV))\n \n     def predict(self, X):\n         \"\"\"Perform regression on samples in X.\n",
+   "changed_files": [
+    "sklearn/svm/base.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 3,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The `ZeroDivisionError` occurs because the code attempts to compute `dual_coef_indptr` by dividing the number of indices by `n_class` without checking if there are any support vectors (`n_SV == 0`), which leads to an empty array causing a division by zero when `n_class` is used as a denominator. The fix is to handle the empty support vector case by creating an empty `csr_matrix` immediately when `n_SV` is zero.\n\n### sklearn/svm/base.py\n<<<<<<< SEARCH\n        n_SV = self.support_vectors_.shape[0]\n\n        dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n        dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n                                     dual_coef_indices.size / n_class)\n        self.dual_coef_ = sp.csr_matrix(\n            (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n            (n_class, n_SV))\n=======\n        n_SV = self.support_vectors_.shape[0]\n\n        if n_SV == 0:\n            self.dual_coef_ = sp.csr_matrix((n_class, 0))\n        else:\n            dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n            dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n                                         dual_coef_indices.size // n_class)\n            self.dual_coef_ = sp.csr_matrix(\n                (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n                (n_class, n_SV))\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 2,
+   "style": "thorough",
+   "files_shown": [
+    "sklearn/svm/base.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/sklearn/svm/base.py b/sklearn/svm/base.py\n--- a/sklearn/svm/base.py\n+++ b/sklearn/svm/base.py\n@@ -286,12 +286,15 @@\n             n_class = 1\n         n_SV = self.support_vectors_.shape[0]\n \n-        dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n-        dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n-                                     dual_coef_indices.size / n_class)\n-        self.dual_coef_ = sp.csr_matrix(\n-            (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n-            (n_class, n_SV))\n+        if n_SV == 0:\n+            self.dual_coef_ = sp.csr_matrix((n_class, 0))\n+        else:\n+            dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n+            dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n+                                         dual_coef_indices.size // n_class)\n+            self.dual_coef_ = sp.csr_matrix(\n+                (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n+                (n_class, n_SV))\n \n     def predict(self, X):\n         \"\"\"Perform regression on samples in X.\n",
+   "changed_files": [
+    "sklearn/svm/base.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 3,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The `ZeroDivisionError` occurs because the code calculates the `dual_coef_` index pointers using `dual_coef_indices.size / n_class` as a step size when `dual_coef_indices` is empty (i.e., no support vectors). The fix is to ensure the step size calculation handles the zero-size case by defaulting to zero or checking the length, ensuring an empty `csr_matrix` is created when no support vectors are found.\n\n### sklearn/svm/base.py\n<<<<<<< SEARCH\n        n_SV = self.support_vectors_.shape[0]\n\n        dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n        dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n                                     dual_coef_indices.size / n_class)\n        self.dual_coef_ = sp.csr_matrix(\n            (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n            (n_class, n_SV))\n=======\n        n_SV = self.support_vectors_.shape[0]\n\n        if n_SV == 0:\n            self.dual_coef_ = sp.csr_matrix((n_class, 0))\n        else:\n            dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n            dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n                                         dual_coef_indices.size // n_class)\n            self.dual_coef_ = sp.csr_matrix(\n                (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n                (n_class, n_SV))\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 3,
+   "style": "minimal",
+   "files_shown": [
+    "sklearn/svm/classes.py",
+    "sklearn/svm/base.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/sklearn/svm/base.py b/sklearn/svm/base.py\n--- a/sklearn/svm/base.py\n+++ b/sklearn/svm/base.py\n@@ -281,17 +281,21 @@\n         self._warn_from_fit_status()\n \n         if hasattr(self, \"classes_\"):\n-            n_class = len(self.classes_) - 1\n+            n_class = max(1, len(self.classes_) - 1)\n         else:  # regression\n             n_class = 1\n         n_SV = self.support_vectors_.shape[0]\n \n-        dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n-        dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n-                                     dual_coef_indices.size / n_class)\n-        self.dual_coef_ = sp.csr_matrix(\n-            (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n-            (n_class, n_SV))\n+        if n_SV == 0:\n+            self.dual_coef_ = sp.csr_matrix((n_class, 0))\n+        else:\n+            dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n+            dual_coef_indptr = np.arange(\n+                0, dual_coef_indices.size + 1,\n+                dual_coef_indices.size // n_class)\n+            self.dual_coef_ = sp.csr_matrix(\n+                (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n+                (n_class, n_SV))\n \n     def predict(self, X):\n         \"\"\"Perform regression on samples in X.\n",
+   "changed_files": [
+    "sklearn/svm/base.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 1,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The `ZeroDivisionError` occurs because the code attempts to divide `dual_coef_indices.size` by `n_class` when `n_class` is 0 (which happens in the case of SVR/regression when `n_SV` is 0). The fix is to ensure `n_class` is at least 1, and to handle the empty `dual_coef_` construction gracefully when `n_SV` is 0.\n\n### sklearn/svm/base.py\n<<<<<<< SEARCH\n        if hasattr(self, \"classes_\"):\n            n_class = len(self.classes_) - 1\n        else:  # regression\n            n_class = 1\n        n_SV = self.support_vectors_.shape[0]\n\n        dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n        dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n                                     dual_coef_indices.size / n_class)\n        self.dual_coef_ = sp.csr_matrix(\n            (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n            (n_class, n_SV))\n=======\n        if hasattr(self, \"classes_\"):\n            n_class = max(1, len(self.classes_) - 1)\n        else:  # regression\n            n_class = 1\n        n_SV = self.support_vectors_.shape[0]\n\n        if n_SV == 0:\n            self.dual_coef_ = sp.csr_matrix((n_class, 0))\n        else:\n            dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n            dual_coef_indptr = np.arange(\n                0, dual_coef_indices.size + 1,\n                dual_coef_indices.size // n_class)\n            self.dual_coef_ = sp.csr_matrix(\n                (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n                (n_class, n_SV))\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 4,
+   "style": "standard",
+   "files_shown": [
+    "sklearn/utils/_show_versions.py",
+    "sklearn/svm/base.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/sklearn/svm/base.py b/sklearn/svm/base.py\n--- a/sklearn/svm/base.py\n+++ b/sklearn/svm/base.py\n@@ -285,13 +285,16 @@\n         else:  # regression\n             n_class = 1\n         n_SV = self.support_vectors_.shape[0]\n-\n-        dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n-        dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n-                                     dual_coef_indices.size / n_class)\n-        self.dual_coef_ = sp.csr_matrix(\n-            (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n-            (n_class, n_SV))\n+        if n_SV == 0:\n+            self.dual_coef_ = sp.csr_matrix((n_class, 0))\n+        else:\n+            dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n+            dual_coef_indptr = np.arange(\n+                0, dual_coef_indices.size + 1,\n+                dual_coef_indices.size // n_class)\n+            self.dual_coef_ = sp.csr_matrix(\n+                (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n+                (n_class, n_SV))\n \n     def predict(self, X):\n         \"\"\"Perform regression on samples in X.\n",
+   "changed_files": [
+    "sklearn/svm/base.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 3,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The bug is caused by a division by zero when `n_SV` (number of support vectors) is zero, as the code attempts to compute `dual_coef_indices.size / n_class`. The issue requires that when there are no support vectors, `self.dual_coef_` should be an empty CSR matrix instead of throwing an error.\n\n### sklearn/svm/base.py\n<<<<<<< SEARCH\n        n_SV = self.support_vectors_.shape[0]\n\n        dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n        dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n                                     dual_coef_indices.size / n_class)\n        self.dual_coef_ = sp.csr_matrix(\n            (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n            (n_class, n_SV))\n=======\n        n_SV = self.support_vectors_.shape[0]\n        if n_SV == 0:\n            self.dual_coef_ = sp.csr_matrix((n_class, 0))\n        else:\n            dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n            dual_coef_indptr = np.arange(\n                0, dual_coef_indices.size + 1,\n                dual_coef_indices.size // n_class)\n            self.dual_coef_ = sp.csr_matrix(\n                (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n                (n_class, n_SV))\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  }
+ ],
+ "chosen": 0,
+ "confidence": "high",
+ "reason": "breaks no existing test; passes the test written from the issue; a model preferred it to 2 other patches that tests cannot rule out",
+ "patch": "diff --git a/sklearn/svm/base.py b/sklearn/svm/base.py\n--- a/sklearn/svm/base.py\n+++ b/sklearn/svm/base.py\n@@ -286,12 +286,15 @@\n             n_class = 1\n         n_SV = self.support_vectors_.shape[0]\n \n-        dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n-        dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n-                                     dual_coef_indices.size / n_class)\n-        self.dual_coef_ = sp.csr_matrix(\n-            (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n-            (n_class, n_SV))\n+        if n_SV == 0:\n+            self.dual_coef_ = sp.csr_matrix((n_class, 0))\n+        else:\n+            dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n+            dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n+                                         n_SV)\n+            self.dual_coef_ = sp.csr_matrix(\n+                (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n+                (n_class, n_SV))\n \n     def predict(self, X):\n         \"\"\"Perform regression on samples in X.\n",
+ "notes": [],
+ "model_calls": 8,
+ "input_tokens": 85321,
+ "output_tokens": 2635,
+ "seconds": 360.8,
+ "complete": true,
+ "engine": "137e142",
+ "official": null
+}

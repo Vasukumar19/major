@@ -1,0 +1,191 @@
+{
+ "instance_id": "mwaskom__seaborn-3190",
+ "model": "gemini:gemini-3.5-flash-lite + gemini:gemini-3.1-flash-lite",
+ "config": {
+  "candidates": 5,
+  "files_considered": 15,
+  "files_used": 3,
+  "edit_retries": 1,
+  "test_files": 4,
+  "issue_test_tries": 2,
+  "second_attempts": 1,
+  "baseline_runs": 2,
+  "num_ctx": 65536,
+  "max_tokens": 16384,
+  "temperature": 0.8
+ },
+ "ranked_files": [
+  "seaborn/_core/plot.py",
+  "seaborn/_core/scales.py",
+  "seaborn/_oldcore.py",
+  "seaborn/distributions.py",
+  "seaborn/_core/properties.py",
+  "seaborn/matrix.py",
+  "seaborn/categorical.py",
+  "seaborn/relational.py",
+  "seaborn/axisgrid.py",
+  "seaborn/utils.py"
+ ],
+ "picked": [
+  "seaborn/_core/data.py::PlotData._assign_variables",
+  "seaborn/_core/plot.py::Plotter._extract_data",
+  "seaborn/_oldcore.py::variable_type"
+ ],
+ "test_files": [
+  "tests/_core/test_data.py",
+  "tests/_core/test_plot.py",
+  "tests/_core/test_scales.py",
+  "tests/test_core.py"
+ ],
+ "issue_test": "import seaborn.objects as so\n\n\ndef test_boolean_color_mapping():\n    # This triggers the TypeError: numpy boolean subtract, the `-` operator\n    # is not supported, as seen in the reported issue.\n    p = so.Plot([\"a\", \"b\"], [1, 2], color=[True, False]).add(so.Bar())\n    p._plot()\n",
+ "candidates": [
+  {
+   "index": 0,
+   "style": "minimal",
+   "files_shown": [
+    "seaborn/_core/scales.py",
+    "seaborn/_core/data.py",
+    "seaborn/_core/plot.py",
+    "seaborn/_oldcore.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/seaborn/_core/scales.py b/seaborn/_core/scales.py\n--- a/seaborn/_core/scales.py\n+++ b/seaborn/_core/scales.py\n@@ -350,6 +350,10 @@\n             a = forward(vmin)\n             b = forward(vmax) - forward(vmin)\n \n+            # Ensure we are working with floats to avoid numpy boolean subtract errors\n+            a = float(a)\n+            b = float(b)\n+\n             def normalize(x):\n                 return (x - a) / b\n \n",
+   "changed_files": [
+    "seaborn/_core/scales.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "tests/_core/test_patchforge_issue.py::test_boolean_color_mapping"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n__________________________ test_boolean_color_mapping __________________________\nseaborn/_core/plot.py:1254: in _setup_scales\n    self._scales[var] = scale._setup(var_df[var], prop)\nseaborn/_core/scales.py:351: in _setup\n    b = forward(vmax) - forward(vmin)\nE   TypeError: numpy boolean subtract, the `-` operator, is not supported, use the bitwise_xor, the `^` operator, or the logical_xor function instead.\n\nThe above exception was the direct cause of the following exception:\ntests/_core/test_patchforge_issue.py:8: in test_boolean_color_mapping\n    p._plot()\nseaborn/_core/plot.py:842: in _plot\n    plotter._setup_scales(self, common, layers)\nseaborn/_core/plot.py:1256: in _setup_scales\n    raise PlotSpecError._during(\"Scale setup\", var) from err\nE   seaborn._core.exceptions.PlotSpecError: Scale setup failed for the `color` variable. See the traceback above for more information.",
+   "revises": null,
+   "replies": [
+    "The issue occurs because `ContinuousBase._setup` in `seaborn/_core/scales.py` performs arithmetic operations (`-`) on data that may contain boolean values, which NumPy does not support for boolean types. The fix is to ensure the data is cast to a numeric type (e.g., float) before performing these calculations.\n\n### seaborn/_core/scales.py\n<<<<<<< SEARCH\n    def _setup(self, data, prop, axis=None):\n        vmin, vmax = data.min(), data.max()\n        if axis is not None:\n            vmin, vmax = axis.convert_units((vmin, vmax))\n        a = forward(vmin)\n        b = forward(vmax) - forward(vmin)\n=======\n    def _setup(self, data, prop, axis=None):\n        data = data.astype(float)\n        vmin, vmax = data.min(), data.max()\n        if axis is not None:\n            vmin, vmax = axis.convert_units((vmin, vmax))\n        a = forward(vmin)\n        b = forward(vmax) - forward(vmin)\n>>>>>>> REPLACE",
+    "The issue is that `ContinuousBase._setup` performs arithmetic operations (`-`) on data that may be boolean, which NumPy does not support for boolean arrays. The fix is to ensure the data is cast to a numeric type (e.g., `float`) before performing these calculations.\n\n### seaborn/_core/scales.py\n<<<<<<< SEARCH\n            vmin, vmax = axis.convert_units((vmin, vmax))\n            a = forward(vmin)\n            b = forward(vmax) - forward(vmin)\n\n            def normalize(x):\n=======\n            vmin, vmax = axis.convert_units((vmin, vmax))\n            a = forward(vmin)\n            b = forward(vmax) - forward(vmin)\n\n            # Ensure we are working with floats to avoid numpy boolean subtract errors\n            a = float(a)\n            b = float(b)\n\n            def normalize(x):\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 1,
+   "style": "standard",
+   "files_shown": [
+    "seaborn/_core/scales.py",
+    "seaborn/_core/plot.py",
+    "seaborn/_core/data.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/seaborn/_core/scales.py b/seaborn/_core/scales.py\n--- a/seaborn/_core/scales.py\n+++ b/seaborn/_core/scales.py\n@@ -349,6 +349,8 @@\n             vmin, vmax = axis.convert_units((vmin, vmax))\n             a = forward(vmin)\n             b = forward(vmax) - forward(vmin)\n+            a = np.asarray(a, dtype=float)\n+            b = np.asarray(b, dtype=float)\n \n             def normalize(x):\n                 return (x - a) / b\n",
+   "changed_files": [
+    "seaborn/_core/scales.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "tests/_core/test_patchforge_issue.py::test_boolean_color_mapping"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n__________________________ test_boolean_color_mapping __________________________\nseaborn/_core/plot.py:1254: in _setup_scales\n    self._scales[var] = scale._setup(var_df[var], prop)\nseaborn/_core/scales.py:351: in _setup\n    b = forward(vmax) - forward(vmin)\nE   TypeError: numpy boolean subtract, the `-` operator, is not supported, use the bitwise_xor, the `^` operator, or the logical_xor function instead.\n\nThe above exception was the direct cause of the following exception:\ntests/_core/test_patchforge_issue.py:8: in test_boolean_color_mapping\n    p._plot()\nseaborn/_core/plot.py:842: in _plot\n    plotter._setup_scales(self, common, layers)\nseaborn/_core/plot.py:1256: in _setup_scales\n    raise PlotSpecError._during(\"Scale setup\", var) from err\nE   seaborn._core.exceptions.PlotSpecError: Scale setup failed for the `color` variable. See the traceback above for more information.",
+   "revises": null,
+   "replies": [
+    "The `TypeError` occurs because boolean data in NumPy does not support the subtraction operator (`-`), which is used in `ContinuousBase._setup` to calculate the range of the data. To fix this, the data should be cast to a numeric type (like float) before performing arithmetic operations, ensuring compatibility with boolean inputs.\n\n### seaborn/_core/scales.py\n<<<<<<< SEARCH\n    def _setup(self, data, prop, axis=None):\n        vmin, vmax = data.min(), data.max()\n        if axis is not None:\n            vmin, vmax = axis.convert_units((vmin, vmax))\n        a = forward(vmin)\n        b = forward(vmax) - forward(vmin)\n=======\n    def _setup(self, data, prop, axis=None):\n        import numpy as np\n        data = np.asarray(data, dtype=float)\n        vmin, vmax = data.min(), data.max()\n        if axis is not None:\n            vmin, vmax = axis.convert_units((vmin, vmax))\n        a = forward(vmin)\n        b = forward(vmax) - forward(vmin)\n>>>>>>> REPLACE",
+    "The issue is caused by `ContinuousBase._setup` using the subtraction operator `-` on boolean data during normalization, which NumPy prohibits. The fix is to cast the data to a numeric type before performing these arithmetic operations.\n\n### seaborn/_core/scales.py\n<<<<<<< SEARCH\n            vmin, vmax = axis.convert_units((vmin, vmax))\n            a = forward(vmin)\n            b = forward(vmax) - forward(vmin)\n\n            def normalize(x):\n=======\n            vmin, vmax = axis.convert_units((vmin, vmax))\n            a = forward(vmin)\n            b = forward(vmax) - forward(vmin)\n            a = np.asarray(a, dtype=float)\n            b = np.asarray(b, dtype=float)\n\n            def normalize(x):\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 2,
+   "style": "thorough",
+   "files_shown": [
+    "seaborn/_core/scales.py",
+    "seaborn/_core/data.py",
+    "seaborn/_core/plot.py",
+    "seaborn/_oldcore.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/seaborn/_core/scales.py b/seaborn/_core/scales.py\n--- a/seaborn/_core/scales.py\n+++ b/seaborn/_core/scales.py\n@@ -350,6 +350,10 @@\n             a = forward(vmin)\n             b = forward(vmax) - forward(vmin)\n \n+            # Ensure numeric type to avoid boolean subtraction errors\n+            a = np.array(a, dtype=float)\n+            b = np.array(b, dtype=float)\n+\n             def normalize(x):\n                 return (x - a) / b\n \n",
+   "changed_files": [
+    "seaborn/_core/scales.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "tests/_core/test_patchforge_issue.py::test_boolean_color_mapping"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n__________________________ test_boolean_color_mapping __________________________\nseaborn/_core/plot.py:1254: in _setup_scales\n    self._scales[var] = scale._setup(var_df[var], prop)\nseaborn/_core/scales.py:351: in _setup\n    b = forward(vmax) - forward(vmin)\nE   TypeError: numpy boolean subtract, the `-` operator, is not supported, use the bitwise_xor, the `^` operator, or the logical_xor function instead.\n\nThe above exception was the direct cause of the following exception:\ntests/_core/test_patchforge_issue.py:8: in test_boolean_color_mapping\n    p._plot()\nseaborn/_core/plot.py:842: in _plot\n    plotter._setup_scales(self, common, layers)\nseaborn/_core/plot.py:1256: in _setup_scales\n    raise PlotSpecError._during(\"Scale setup\", var) from err\nE   seaborn._core.exceptions.PlotSpecError: Scale setup failed for the `color` variable. See the traceback above for more information.",
+   "revises": null,
+   "replies": [
+    "The issue occurs because `ContinuousBase._setup` in `seaborn/_core/scales.py` performs a subtraction (`forward(vmax) - forward(vmin)`) on the result of `forward()`. When the data is boolean, `forward` (which is the identity function by default for continuous scales) returns boolean values, and NumPy raises a `TypeError` because boolean subtraction is not supported.\n\nTo fix this, the input data should be cast to a float type before further calculations are performed, ensuring that the subtraction is valid.\n\n### seaborn/_core/scales.py\n<<<<<<< SEARCH\n    def _setup(self, data, prop, axis=None):\n        vmin, vmax = data.min(), data.max()\n        if axis is not None:\n            vmin, vmax = axis.convert_units((vmin, vmax))\n        a = forward(vmin)\n        b = forward(vmax) - forward(vmin)\n=======\n    def _setup(self, data, prop, axis=None):\n        vmin, vmax = data.min(), data.max()\n        if axis is not None:\n            vmin, vmax = axis.convert_units((vmin, vmax))\n        a = forward(vmin)\n        b = forward(vmax) - forward(vmin)\n        if isinstance(b, (bool, np.bool_)):\n            b = float(b)\n>>>>>>> REPLACE",
+    "The issue is caused by `ContinuousBase._setup` performing numeric arithmetic (`-`) on potentially boolean data, which NumPy explicitly forbids (it expects `^` or `logical_xor` for booleans). The fix is to ensure the data is cast to a numeric type before performing these calculations.\n\n### seaborn/_core/scales.py\n<<<<<<< SEARCH\n            vmin, vmax = axis.convert_units((vmin, vmax))\n            a = forward(vmin)\n            b = forward(vmax) - forward(vmin)\n\n            def normalize(x):\n=======\n            vmin, vmax = axis.convert_units((vmin, vmax))\n            a = forward(vmin)\n            b = forward(vmax) - forward(vmin)\n\n            # Ensure numeric type to avoid boolean subtraction errors\n            a = np.array(a, dtype=float)\n            b = np.array(b, dtype=float)\n\n            def normalize(x):\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 3,
+   "style": "minimal",
+   "files_shown": [
+    "seaborn/_core/scales.py",
+    "seaborn/_core/data.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/seaborn/_core/scales.py b/seaborn/_core/scales.py\n--- a/seaborn/_core/scales.py\n+++ b/seaborn/_core/scales.py\n@@ -347,8 +347,8 @@\n             else:\n                 vmin, vmax = new.norm\n             vmin, vmax = axis.convert_units((vmin, vmax))\n-            a = forward(vmin)\n-            b = forward(vmax) - forward(vmin)\n+            a = forward(float(vmin))\n+            b = forward(float(vmax)) - forward(float(vmin))\n \n             def normalize(x):\n                 return (x - a) / b\n",
+   "changed_files": [
+    "seaborn/_core/scales.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 1,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The error occurs because `ContinuousBase._setup` attempts to perform subtraction on boolean data when calculating the normalization factor, which is not supported by NumPy for boolean arrays. The fix is to cast the input data to a numeric type (float) before proceeding with the normalization calculations.\n\n### seaborn/_core/scales.py\n<<<<<<< SEARCH\n            vmin, vmax = axis.convert_units((vmin, vmax))\n            a = forward(vmin)\n            b = forward(vmax) - forward(vmin)\n=======\n            vmin, vmax = axis.convert_units((vmin, vmax))\n            a = forward(float(vmin))\n            b = forward(float(vmax)) - forward(float(vmin))\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 4,
+   "style": "standard",
+   "files_shown": [
+    "seaborn/_core/scales.py",
+    "seaborn/_oldcore.py",
+    "seaborn/_core/data.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/seaborn/_core/scales.py b/seaborn/_core/scales.py\n--- a/seaborn/_core/scales.py\n+++ b/seaborn/_core/scales.py\n@@ -347,6 +347,7 @@\n             else:\n                 vmin, vmax = new.norm\n             vmin, vmax = axis.convert_units((vmin, vmax))\n+            vmin, vmax = float(vmin), float(vmax)\n             a = forward(vmin)\n             b = forward(vmax) - forward(vmin)\n \n",
+   "changed_files": [
+    "seaborn/_core/scales.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 1,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The issue occurs because boolean data is passed to `ContinuousBase._setup` in `seaborn/_core/scales.py`, which performs a subtraction operation (`forward(vmax) - forward(vmin)`) that is not supported for boolean types in NumPy. The fix is to ensure the data is cast to a numeric type (float) before normalization in the scale setup process.\n\n### seaborn/_core/scales.py\n<<<<<<< SEARCH\n    def _setup(self, data, prop, axis=None):\n\n        vmin, vmax = self._get_limits(data, prop)\n        if axis is None:\n            axis = mpl.axis.Axis(mpl.figure.Figure(), [0, 0, 1, 1])\n        \n        forward, inverse = self._get_fwd_inv()\n\n        vmin, vmax = axis.convert_units((vmin, vmax))\n        a = forward(vmin)\n        b = forward(vmax) - forward(vmin)\n=======\n    def _setup(self, data, prop, axis=None):\n\n        vmin, vmax = self._get_limits(data, prop)\n        if axis is None:\n            axis = mpl.axis.Axis(mpl.figure.Figure(), [0, 0, 1, 1])\n        \n        forward, inverse = self._get_fwd_inv()\n\n        vmin, vmax = axis.convert_units((vmin, vmax))\n        a = forward(vmin)\n        b = forward(vmax) - forward(vmin)\n        if isinstance(b, np.bool_):\n            b = float(b)\n>>>>>>> REPLACE",
+    "The error occurs because `ContinuousBase._setup` attempts to subtract boolean values (which are treated as a numeric type but do not support the `-` operator in numpy) when calculating the normalization parameters `a` and `b`. The fix is to cast the data to a numeric type (specifically, `float`) before performing these calculations.\n\n### seaborn/_core/scales.py\n<<<<<<< SEARCH\n            vmin, vmax = axis.convert_units((vmin, vmax))\n            a = forward(vmin)\n            b = forward(vmax) - forward(vmin)\n\n            def normalize(x):\n=======\n            vmin, vmax = axis.convert_units((vmin, vmax))\n            vmin, vmax = float(vmin), float(vmax)\n            a = forward(vmin)\n            b = forward(vmax) - forward(vmin)\n\n            def normalize(x):\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  }
+ ],
+ "chosen": 4,
+ "confidence": "high",
+ "reason": "breaks no existing test; passes the test written from the issue; a model preferred it to 1 other patches that tests cannot rule out",
+ "patch": "diff --git a/seaborn/_core/scales.py b/seaborn/_core/scales.py\n--- a/seaborn/_core/scales.py\n+++ b/seaborn/_core/scales.py\n@@ -347,6 +347,7 @@\n             else:\n                 vmin, vmax = new.norm\n             vmin, vmax = axis.convert_units((vmin, vmax))\n+            vmin, vmax = float(vmin), float(vmax)\n             a = forward(vmin)\n             b = forward(vmax) - forward(vmin)\n \n",
+ "notes": [],
+ "model_calls": 13,
+ "input_tokens": 223085,
+ "output_tokens": 2412,
+ "seconds": 433.8,
+ "complete": true,
+ "engine": "137e142",
+ "official": null
+}

@@ -2,7 +2,6 @@
 
 PatchForge finds the code, writes several patches, checks each and chooses one.
 It replaces the V1 and V2 engines, now in `legacy/` (see [HISTORY.md](HISTORY.md)).
-Some files and saved results call this engine V3.
 
 ## Why it was rebuilt
 
@@ -24,7 +23,7 @@ Other problems the new design removes:
   feeds official test results into its retries. The SWE-bench leaderboard forbids both.
 - **Prompts could be cut silently.** `num_ctx` was sent to Ollama's
   OpenAI-compatible endpoint, which ignores it. The engine now uses `/api/chat`.
-- **One guess per task.** One location, one patch, temperature 0.
+- **One guess at a time.** Up to three attempts, each with one location and one patch, temperature 0.
 
 ## The file search
 
@@ -90,7 +89,7 @@ function, and it ranks functions and takes the files from that list.
 | Step | What happens | Code |
 |---|---|---|
 | Find | Four clues rank the files (see above); the model picks functions from an outline of the top 15 files and the names of the others | `finder.py`, `prompts.py` |
-| Prepare | Related tests run twice on the original code; only tests that pass both times count. The model writes a test from the issue and the code. It is kept only if it fails on the original code, and not with an error that existing tests show there too; otherwise the model is told why and tries once more | `checks.py`, `evidence.py`, `runner.py` |
+| Prepare | The 7 most related test files run twice on the original code. The project's own pytest settings say which files are tests; only tests that pass both times count. The model writes a test from the issue and the code. It is kept only if it fails on the original code, and not with an error that existing tests show there too; otherwise the model is told why and tries once more | `checks.py`, `evidence.py`, `runner.py` |
 | Write | 5 candidates with different goals and files, as SEARCH/REPLACE edits, written at the same time by different models. Three of them also see the test for the issue and how it fails; the other two do not, because that test may be wrong. A failed edit is explained and retried once; a model that names a file it was not shown gets that file | `prompts.py`, `edits.py` |
 | Check | Each candidate runs in a fresh container with no network. Tests that seem broken run again alone, because some fail at random | `checks.py`, `evidence.py` |
 | Review | Only if every candidate fails the test for the issue: the model sees how the best one fails and decides whether the test is wrong. A corrected test must fail on the original code too, with one more try if it does not, and all candidates run against it | `runner.py` |
@@ -102,8 +101,8 @@ The engine receives a `RepairTask`: id, issue text, repository and commit. It ha
 no field for hints, official test names, the test patch or the reference fix.
 
 `confidence` in a report is `high` (breaks nothing, passes the issue test),
-`medium` (breaks nothing, or only tests that seem to demand the old behaviour) or
-`low`. It is the engine's own opinion, not an official result.
+`medium` (breaks nothing, or only tests that seem to demand the old behaviour),
+`low`, or `none` if there is no patch. It is the engine's own opinion, not an official result.
 
 ## Running it without a local model
 
@@ -111,8 +110,8 @@ One task uses about 7 to 15 model calls, and free services allow few:
 
 - OpenRouter's free models allow
   [20 requests a minute and 50 a day, or 1,000 a day after buying $10 of credits](https://openrouter.ai/pricing).
-- Google's free tier allowed 20 requests a day for each Gemini model on 29 December 2026.
-  Its error message says so. Several models together go further.
+- Google's free tier allowed 20 requests a day for each of the strong Gemini models and 500 for
+  the two small Flash-Lite models on 29 December 2026. Its error messages say so.
 - On both services, a refused call ("high demand", "rate-limited") counts as well.
 
 So calls are the scarce thing, not time, and the engine is careful with them:
@@ -120,7 +119,7 @@ So calls are the scarce thing, not time, and the engine is careful with them:
 - Every model gets one question at a time. The next question goes to another free model.
 - A model that fails is left alone for 30 seconds, then 60, then 120, up to an hour,
   and always at least three times as long as the failed call took.
-- Every answer is saved in `answers/`, next to the reports. When the daily limit is
+- With `--resume`, every answer is saved in `answers/`, next to the reports. When the daily limit is
   reached, run the same command again the next day: `--resume` keeps finished tasks,
   and a task that was stopped in the middle goes on with its saved answers.
 
@@ -151,8 +150,11 @@ the strong ones. The official tests were run on every patch, but only afterwards
 | The chosen patch was right | 11 of 24 |
 | The same, when the engine said "high" / "medium" / "low" confidence | 6 of 8 / 4 of 12 / 1 of 4 |
 
-The engine was changed during the rehearsal, whenever a bug showed a fault. So the
-numbers belong to several versions, and they are no forecast for the 20 tasks.
+The engine was changed during the rehearsal, whenever a bug showed a fault. Nine bugs were
+run again after changes, and the newest run counts (first runs: 10 of 24). A daily limit cut
+two of the newest runs short: pytest-7432, which was solved, and pytest-8365. So the numbers
+belong to several versions, and they are no forecast for the 20 tasks. All 24 reports are in
+[runs/rehearsal/](runs/rehearsal/README.md).
 
 At least six of the 24 can only be solved by luck, because the official test demands
 something the issue never mentions:
@@ -213,6 +215,8 @@ The first runs with free models and the rehearsal exposed problems that scripted
 | In pylint a helper named `lint_module_test.py` was taken for a test file. The model saw it as an example, and its own test was stored next to it | Only files with a test function count as test files |
 | The error a model should learn from was cut off behind printed output and warnings | Only errors are shown |
 | In astropy-6938 no test ran at all. The project uses a pytest from 2017, which does not know one of our options | The option is left out for old versions |
+| Pylint calls many test files `unittest_*.py`, and pytest keeps some in `testing/python/`. The engine never saw them, so in pylint-7993 a patch that broke one looked clean | The project's own pytest settings are read. On 326 real commits of the two projects, the right test file was run for 215 before and 270 now |
+| A test container that was killed made every test look broken, and a right patch lost | Such a run is repeated once |
 | Asked to compare patches, two strong Gemini models preferred one with cleaner code, although it left out the usage text the issue asks for | They first say what the issue asks for, and check each patch against that. Design only decides between patches that behave the same |
 
 Two tasks were lost on a detail the issue never mentions. In pytest-5692 the official
@@ -278,6 +282,6 @@ version was tested in the file search and brought no reliable gain.
 ## Known limits
 
 - Fixes that need a new file, or a change outside Python source, are not possible.
-- Each benchmark image needs about 4 GB of disk.
+- The first benchmark image needs about 4 GB of disk, each further one about 1 GB more.
 - `--run-tests-here` runs a project's tests, and tests written by the model,
   directly on your computer. Use it only for code you trust.

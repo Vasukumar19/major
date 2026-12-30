@@ -1,0 +1,187 @@
+{
+ "instance_id": "astropy__astropy-12907",
+ "model": "gemini:gemini-3.5-flash-lite + gemini:gemini-3.1-flash-lite",
+ "config": {
+  "candidates": 5,
+  "files_considered": 15,
+  "files_used": 3,
+  "edit_retries": 1,
+  "test_files": 4,
+  "issue_test_tries": 2,
+  "second_attempts": 1,
+  "baseline_runs": 2,
+  "num_ctx": 65536,
+  "max_tokens": 16384,
+  "temperature": 0.8
+ },
+ "ranked_files": [
+  "astropy/modeling/separable.py",
+  "astropy/modeling/core.py",
+  "astropy/modeling/functional_models.py",
+  "astropy/wcs/utils.py",
+  "astropy/modeling/fitting.py",
+  "astropy/modeling/mappings.py",
+  "astropy/modeling/utils.py",
+  "astropy/wcs/wcs.py",
+  "astropy/modeling/projections.py",
+  "astropy/convolution/convolve.py"
+ ],
+ "picked": [
+  "astropy/modeling/separable.py::_separable",
+  "astropy/modeling/separable.py::separability_matrix",
+  "astropy/modeling/separable.py::_arith_oper",
+  "astropy/modeling/separable.py::_coord_matrix",
+  "astropy/modeling/core.py::CompoundModel.__init__"
+ ],
+ "test_files": [
+  "astropy/modeling/tests/test_separable.py",
+  "astropy/modeling/tests/test_core.py",
+  "astropy/modeling/tests/test_functional_models.py",
+  "astropy/modeling/tests/test_input.py"
+ ],
+ "issue_test": "import numpy as np\nimport pytest\nfrom astropy.modeling import models as m\nfrom astropy.modeling.separable import separability_matrix\n\ndef test_nested_compound_model_separability():\n    \"\"\"\n    Test that nested compound models maintain correct separability.\n    The issue reported is that (Pix2Sky_TAN() & (Linear1D() & Linear1D()))\n    incorrectly reports non-separability between the two sub-models.\n    \"\"\"\n    cm = m.Linear1D(10) & m.Linear1D(5)\n    model = m.Pix2Sky_TAN() & cm\n    \n    # Expected matrix:\n    # Pix2Sky_TAN is 2x2 (True, True)\n    # cm is 2x2 (True, True)\n    # Combined via &, it should be block diagonal:\n    # [[T, T, F, F],\n    #  [T, T, F, F],\n    #  [F, F, T, F],\n    #  [F, F, F, T]]\n    \n    expected = np.array([\n        [True,  True,  False, False],\n        [True,  True,  False, False],\n        [False, False, True,  False],\n        [False, False, False, True]\n    ])\n    \n    result = separability_matrix(model)\n    \n    np.testing.assert_array_equal(result, expected)\n\ndef test_simple_compound_model_separability():\n    \"\"\"\n    Verify the base case provided in the issue.\n    \"\"\"\n    model = m.Pix2Sky_TAN() & m.Linear1D(10) & m.Linear1D(5)\n    \n    expected = np.array([\n        [True,  True,  False, False],\n        [True,  True,  False, False],\n        [False, False, True,  False],\n        [False, False, False, True]\n    ])\n    \n    result = separability_matrix(model)\n    \n    np.testing.assert_array_equal(result, expected)\n",
+ "candidates": [
+  {
+   "index": 0,
+   "style": "minimal",
+   "files_shown": [
+    "astropy/modeling/separable.py",
+    "astropy/modeling/core.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/astropy/modeling/separable.py b/astropy/modeling/separable.py\n--- a/astropy/modeling/separable.py\n+++ b/astropy/modeling/separable.py\n@@ -186,7 +186,9 @@\n         is a left or right child.\n \n     \"\"\"\n-    if isinstance(model, Mapping):\n+    if isinstance(model, CompoundModel):\n+        mat = _separable(model)\n+    elif isinstance(model, Mapping):\n         axes = []\n         for i in model.mapping:\n             axis = np.zeros((model.n_inputs,))\n@@ -199,7 +201,7 @@\n         else:\n             mat[-model.n_outputs:, -model.n_inputs:] = m\n         return mat\n-    if not model.separable:\n+    elif not model.separable:\n         # this does not work for more than 2 coordinates\n         mat = np.zeros((noutp, model.n_inputs))\n         if pos == 'left':\n@@ -213,6 +215,14 @@\n             mat[i, i] = 1\n         if pos == 'right':\n             mat = np.roll(mat, (noutp - model.n_outputs))\n+\n+    if pos == 'right' and not isinstance(model, CompoundModel):\n+        # For simple models, _separable returns (n_outputs, n_inputs)\n+        # but _coord_matrix needs to place it in the (noutp, n_inputs) matrix\n+        # correctly.\n+        mat = np.zeros((noutp, model.n_inputs))\n+        mat[-model.n_outputs:, :] = _separable(model)\n+        mat = np.roll(mat, (noutp - model.n_outputs), axis=0)\n     return mat\n \n \n",
+   "changed_files": [
+    "astropy/modeling/separable.py"
+   ],
+   "error": "",
+   "broken_tests": [
+    "astropy/modeling/tests/test_separable.py::test_coord_matrix",
+    "astropy/modeling/tests/test_separable.py::test_cstack"
+   ],
+   "fixes_issue": false,
+   "issue_failures": [
+    "astropy/modeling/tests/test_patchforge_issue.py::test_nested_compound_model_separability"
+   ],
+   "votes": 1,
+   "feedback": "These tests passed before the patch and fail with it. A test that demands the very behaviour the issue wants changed is out of date; all others must keep passing:\n\nFAILURES ===================================\n______________________________ test_coord_matrix _______________________________\nastropy/modeling/tests/test_separable.py:63: in test_coord_matrix\n    assert_allclose(np.array([[0, 0], [1, 1]]), c)\n/opt/miniconda3/envs/testbed/lib/python3.9/contextlib.py:79: in inner\n    return func(*args, **kwds)\nE   AssertionError: \nE   Not equal to tolerance rtol=1e-07, atol=0\nE   \nE   Mismatched elements: 4 / 4 (100%)\nE   Max absolute difference: 1.\nE   Max relative difference: 1.\nE    x: array([[0, 0],\nE          [1, 1]])\nE    y: array([[1., 1.],\nE          [0., 0.]])\n_________________________________ test_cstack __________________________________\nastropy/modeling/tests/test_separable.py:100: in test_cstack\n    assert_allclose(result, np.array([[1, 0], [0, 1]]))\n/opt/miniconda3/envs/testbed/lib/python3.9/contextlib.py:79: in inner\n    return func(*args, **kwds)\nE   AssertionError: \nE   Not equal to tolerance rtol=1e-07, atol=0\nE   \nE   Mismatched elements: 2 / 4 (50%)\nE   Max absolute difference: 1.\nE   Max relative difference: 1.\nE    x: array([[1., 1.],\nE          [0., 0.]])\nE    y: array([[1, 0],\nE          [0, 1]])",
+   "revises": null,
+   "replies": [
+    "The issue is that `_coord_matrix` in `astropy/modeling/separable.py` incorrectly assumes that all models are either simple models or have a `separable` attribute that is a boolean. When a `CompoundModel` is nested, `_coord_matrix` is called with a `CompoundModel` instance, which does not have a `separable` attribute, causing it to fall into the `if not model.separable:` block (which treats it as non-separable) instead of correctly recursing.\n\nTo fix this, `_coord_matrix` should check if the model is a `CompoundModel` and use `_separable` to compute its matrix, or simply rely on the fact that `_separable` already handles the recursion for `CompoundModel` instances.\n\n### astropy/modeling/separable.py\n<<<<<<< SEARCH\n    if isinstance(model, Mapping):\n        axes = []\n        for i in model.mapping:\n            axis = np.zeros((model.n_inputs,))\n            axis[i] = 1\n            axes.append(axis)\n        m = np.vstack(axes)\n        mat = np.zeros((noutp, model.n_inputs))\n        if pos == 'left':\n            mat[: model.n_outputs, :model.n_inputs] = m\n        else:\n            mat[-model.n_outputs:, -model.n_inputs:] = m\n        return mat\n    if not model.separable:\n        # this does not work for more than 2 coordinates\n        mat = np.zeros((noutp, model.n_inputs))\n        if pos == 'left':\n            mat[:model.n_outputs, : model.n_inputs] = 1\n        else:\n            mat[-model.n_outputs:, -model.n_inputs:] = 1\n    else:\n        mat = np.zeros((noutp, model.n_inputs))\n\n        for i in range(model.n_inputs):\n            mat[i, i] = 1\n        if pos == 'right':\n            mat = np.roll(mat, (noutp - model.n_outputs))\n    return mat\n=======\n    if isinstance(model, CompoundModel):\n        mat = _separable(model)\n    elif isinstance(model, Mapping):\n        axes = []\n        for i in model.mapping:\n            axis = np.zeros((model.n_inputs,))\n            axis[i] = 1\n            axes.append(axis)\n        m = np.vstack(axes)\n        mat = np.zeros((noutp, model.n_inputs))\n        if pos == 'left':\n            mat[: model.n_outputs, :model.n_inputs] = m\n        else:\n            mat[-model.n_outputs:, -model.n_inputs:] = m\n        return mat\n    elif not model.separable:\n        # this does not work for more than 2 coordinates\n        mat = np.zeros((noutp, model.n_inputs))\n        if pos == 'left':\n            mat[:model.n_outputs, : model.n_inputs] = 1\n        else:\n            mat[-model.n_outputs:, -model.n_inputs:] = 1\n    else:\n        mat = np.zeros((noutp, model.n_inputs))\n\n        for i in range(model.n_inputs):\n            mat[i, i] = 1\n        if pos == 'right':\n            mat = np.roll(mat, (noutp - model.n_outputs))\n\n    if pos == 'right' and not isinstance(model, CompoundModel):\n        # For simple models, _separable returns (n_outputs, n_inputs)\n        # but _coord_matrix needs to place it in the (noutp, n_inputs) matrix\n        # correctly.\n        mat = np.zeros((noutp, model.n_inputs))\n        mat[-model.n_outputs:, :] = _separable(model)\n        mat = np.roll(mat, (noutp - model.n_outputs), axis=0)\n    return mat\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 1,
+   "style": "standard",
+   "files_shown": [
+    "astropy/modeling/separable.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/astropy/modeling/separable.py b/astropy/modeling/separable.py\n--- a/astropy/modeling/separable.py\n+++ b/astropy/modeling/separable.py\n@@ -212,7 +212,8 @@\n         for i in range(model.n_inputs):\n             mat[i, i] = 1\n         if pos == 'right':\n-            mat = np.roll(mat, (noutp - model.n_outputs))\n+            mat = np.zeros((noutp, model.n_inputs))\n+            mat[-model.n_outputs:, -model.n_inputs:] = np.eye(model.n_inputs)\n     return mat\n \n \n",
+   "changed_files": [
+    "astropy/modeling/separable.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "astropy/modeling/tests/test_patchforge_issue.py::test_nested_compound_model_separability"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n___________________ test_nested_compound_model_separability ____________________\nastropy/modeling/tests/test_patchforge_issue.py:33: in test_nested_compound_model_separability\n    np.testing.assert_array_equal(result, expected)\n/opt/miniconda3/envs/testbed/lib/python3.9/contextlib.py:79: in inner\n    return func(*args, **kwds)\nE   AssertionError: \nE   Arrays are not equal\nE   \nE   Mismatched elements: 2 / 16 (12.5%)\nE    x: array([[ True,  True, False, False],\nE          [ True,  True, False, False],\nE          [False, False,  True,  True],\nE          [False, False,  True,  True]])\nE    y: array([[ True,  True, False, False],\nE          [ True,  True, False, False],\nE          [False, False,  True, False],\nE          [False, False, False,  True]])",
+   "revises": null,
+   "replies": [
+    "The bug occurs in `_coord_matrix` where, for the `right` position of a separable model, it attempts to shift the matrix using `np.roll` based on `noutp - model.n_outputs`. This logic is incorrect for nested compound models because `noutp` represents the total outputs of the current parent node, not the local size of the right-hand child, leading to incorrect alignment of the identity matrix representing the input-output dependencies.\n\n### astropy/modeling/separable.py\n<<<<<<< SEARCH\n        if pos == 'right':\n            mat = np.roll(mat, (noutp - model.n_outputs))\n    return mat\n=======\n        if pos == 'right':\n            mat = np.zeros((noutp, model.n_inputs))\n            mat[-model.n_outputs:, -model.n_inputs:] = np.eye(model.n_inputs)\n    return mat\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 2,
+   "style": "thorough",
+   "files_shown": [
+    "astropy/modeling/separable.py",
+    "astropy/modeling/core.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/astropy/modeling/separable.py b/astropy/modeling/separable.py\n--- a/astropy/modeling/separable.py\n+++ b/astropy/modeling/separable.py\n@@ -200,19 +200,17 @@\n             mat[-model.n_outputs:, -model.n_inputs:] = m\n         return mat\n     if not model.separable:\n-        # this does not work for more than 2 coordinates\n         mat = np.zeros((noutp, model.n_inputs))\n         if pos == 'left':\n-            mat[:model.n_outputs, : model.n_inputs] = 1\n+            mat[:model.n_outputs, :model.n_inputs] = 1\n         else:\n             mat[-model.n_outputs:, -model.n_inputs:] = 1\n     else:\n         mat = np.zeros((noutp, model.n_inputs))\n-\n-        for i in range(model.n_inputs):\n-            mat[i, i] = 1\n-        if pos == 'right':\n-            mat = np.roll(mat, (noutp - model.n_outputs))\n+        if pos == 'left':\n+            mat[:model.n_outputs, :model.n_inputs] = np.eye(model.n_inputs)\n+        else:\n+            mat[-model.n_outputs:, -model.n_inputs:] = np.eye(model.n_inputs)\n     return mat\n \n \n",
+   "changed_files": [
+    "astropy/modeling/separable.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "astropy/modeling/tests/test_patchforge_issue.py::test_nested_compound_model_separability"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n___________________ test_nested_compound_model_separability ____________________\nastropy/modeling/tests/test_patchforge_issue.py:33: in test_nested_compound_model_separability\n    np.testing.assert_array_equal(result, expected)\n/opt/miniconda3/envs/testbed/lib/python3.9/contextlib.py:79: in inner\n    return func(*args, **kwds)\nE   AssertionError: \nE   Arrays are not equal\nE   \nE   Mismatched elements: 2 / 16 (12.5%)\nE    x: array([[ True,  True, False, False],\nE          [ True,  True, False, False],\nE          [False, False,  True,  True],\nE          [False, False,  True,  True]])\nE    y: array([[ True,  True, False, False],\nE          [ True,  True, False, False],\nE          [False, False,  True, False],\nE          [False, False, False,  True]])",
+   "revises": null,
+   "replies": [
+    "The issue is that `_coord_matrix` incorrectly assumes that all models are either simple models or have only 2 inputs when it tries to construct the separability matrix for nested `CompoundModel`s. Specifically, it incorrectly pads the matrix for right-hand models in a way that doesn't respect the total number of inputs of the full compound expression tree, causing non-separable outputs when models are nested.\n\nTo fix this, `_coord_matrix` should correctly account for the `noutp` (total outputs of the parent compound model) and ensure the matrix is shaped correctly for the number of inputs in the model, placing the identity mapping at the correct position based on the `pos` argument.\n\n### astropy/modeling/separable.py\n<<<<<<< SEARCH\n    if not model.separable:\n        # this does not work for more than 2 coordinates\n        mat = np.zeros((noutp, model.n_inputs))\n        if pos == 'left':\n            mat[:model.n_outputs, : model.n_inputs] = 1\n        else:\n            mat[-model.n_outputs:, -model.n_inputs:] = 1\n    else:\n        mat = np.zeros((noutp, model.n_inputs))\n\n        for i in range(model.n_inputs):\n            mat[i, i] = 1\n        if pos == 'right':\n            mat = np.roll(mat, (noutp - model.n_outputs))\n=======\n    if not model.separable:\n        mat = np.zeros((noutp, model.n_inputs))\n        if pos == 'left':\n            mat[:model.n_outputs, :model.n_inputs] = 1\n        else:\n            mat[-model.n_outputs:, -model.n_inputs:] = 1\n    else:\n        mat = np.zeros((noutp, model.n_inputs))\n        if pos == 'left':\n            mat[:model.n_outputs, :model.n_inputs] = np.eye(model.n_inputs)\n        else:\n            mat[-model.n_outputs:, -model.n_inputs:] = np.eye(model.n_inputs)\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 3,
+   "style": "minimal",
+   "files_shown": [
+    "astropy/modeling/core.py",
+    "astropy/modeling/separable.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/astropy/modeling/separable.py b/astropy/modeling/separable.py\n--- a/astropy/modeling/separable.py\n+++ b/astropy/modeling/separable.py\n@@ -193,26 +193,18 @@\n             axis[i] = 1\n             axes.append(axis)\n         m = np.vstack(axes)\n-        mat = np.zeros((noutp, model.n_inputs))\n-        if pos == 'left':\n-            mat[: model.n_outputs, :model.n_inputs] = m\n-        else:\n-            mat[-model.n_outputs:, -model.n_inputs:] = m\n-        return mat\n-    if not model.separable:\n-        # this does not work for more than 2 coordinates\n-        mat = np.zeros((noutp, model.n_inputs))\n-        if pos == 'left':\n-            mat[:model.n_outputs, : model.n_inputs] = 1\n-        else:\n-            mat[-model.n_outputs:, -model.n_inputs:] = 1\n-    else:\n-        mat = np.zeros((noutp, model.n_inputs))\n-\n-        for i in range(model.n_inputs):\n-            mat[i, i] = 1\n-        if pos == 'right':\n-            mat = np.roll(mat, (noutp - model.n_outputs))\n+    elif isinstance(model, CompoundModel):\n+        m = _separable(model)\n+    elif not model.separable:\n+        m = np.ones((model.n_outputs, model.n_inputs))\n+    else:\n+        m = np.eye(model.n_outputs, model.n_inputs, dtype=int)\n+\n+    mat = np.zeros((noutp, model.n_inputs))\n+    if pos == 'left':\n+        mat[:model.n_outputs, :model.n_inputs] = m\n+    else:\n+        mat[-model.n_outputs:, -model.n_inputs:] = m\n     return mat\n \n \n",
+   "changed_files": [
+    "astropy/modeling/separable.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "astropy/modeling/tests/test_patchforge_issue.py::test_nested_compound_model_separability"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\nFAILURES ===================================\n___________________ test_nested_compound_model_separability ____________________\nastropy/modeling/tests/test_patchforge_issue.py:33: in test_nested_compound_model_separability\n    np.testing.assert_array_equal(result, expected)\n/opt/miniconda3/envs/testbed/lib/python3.9/contextlib.py:79: in inner\n    return func(*args, **kwds)\nE   AssertionError: \nE   Arrays are not equal\nE   \nE   Mismatched elements: 2 / 16 (12.5%)\nE    x: array([[ True,  True, False, False],\nE          [ True,  True, False, False],\nE          [False, False,  True,  True],\nE          [False, False,  True,  True]])\nE    y: array([[ True,  True, False, False],\nE          [ True,  True, False, False],\nE          [False, False,  True, False],\nE          [False, False, False,  True]])",
+   "revises": null,
+   "replies": [
+    "The bug in `separability_matrix` occurs because `_coord_matrix` fails to correctly handle nested `CompoundModel` structures. Specifically, when a sub-model is itself a `CompoundModel`, the code treats it as a single unit without accounting for the internal structure of that sub-model's coordinate matrix, leading to incorrect aggregation of dependencies.\n\nTo fix this, `_coord_matrix` needs to recursively call `_separable` to obtain the coordinate matrix for sub-models that are not simple, rather than assuming a default identity or full-dependence matrix.\n\n### astropy/modeling/separable.py\n<<<<<<< SEARCH\n    if isinstance(model, Mapping):\n        axes = []\n        for i in model.mapping:\n            axis = np.zeros((model.n_inputs,))\n            axis[i] = 1\n            axes.append(axis)\n        m = np.vstack(axes)\n        mat = np.zeros((noutp, model.n_inputs))\n        if pos == 'left':\n            mat[: model.n_outputs, :model.n_inputs] = m\n        else:\n            mat[-model.n_outputs:, -model.n_inputs:] = m\n        return mat\n    if not model.separable:\n        # this does not work for more than 2 coordinates\n        mat = np.zeros((noutp, model.n_inputs))\n        if pos == 'left':\n            mat[:model.n_outputs, : model.n_inputs] = 1\n        else:\n            mat[-model.n_outputs:, -model.n_inputs:] = 1\n    else:\n        mat = np.zeros((noutp, model.n_inputs))\n\n        for i in range(model.n_inputs):\n            mat[i, i] = 1\n        if pos == 'right':\n            mat = np.roll(mat, (noutp - model.n_outputs))\n    return mat\n=======\n    if isinstance(model, Mapping):\n        axes = []\n        for i in model.mapping:\n            axis = np.zeros((model.n_inputs,))\n            axis[i] = 1\n            axes.append(axis)\n        m = np.vstack(axes)\n    elif isinstance(model, CompoundModel):\n        m = _separable(model)\n    elif not model.separable:\n        m = np.ones((model.n_outputs, model.n_inputs))\n    else:\n        m = np.eye(model.n_outputs, model.n_inputs, dtype=int)\n\n    mat = np.zeros((noutp, model.n_inputs))\n    if pos == 'left':\n        mat[:model.n_outputs, :model.n_inputs] = m\n    else:\n        mat[-model.n_outputs:, -model.n_inputs:] = m\n    return mat\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 4,
+   "style": "standard",
+   "files_shown": [
+    "astropy/modeling/functional_models.py",
+    "astropy/modeling/separable.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/astropy/modeling/separable.py b/astropy/modeling/separable.py\n--- a/astropy/modeling/separable.py\n+++ b/astropy/modeling/separable.py\n@@ -242,7 +242,7 @@\n         cright = _coord_matrix(right, 'right', noutp)\n     else:\n         cright = np.zeros((noutp, right.shape[1]))\n-        cright[-right.shape[0]:, -right.shape[1]:] = 1\n+        cright[-right.shape[0]:, -right.shape[1]:] = right\n \n     return np.hstack([cleft, cright])\n \n",
+   "changed_files": [
+    "astropy/modeling/separable.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": true,
+   "issue_failures": [],
+   "votes": 1,
+   "feedback": "",
+   "revises": null,
+   "replies": [
+    "The issue arises because the `_cstack` helper function (which handles the `&` operator) assumes the `right` operand is always a simple model if it's not already a processed coordinate matrix. When nesting `CompoundModel` objects, the right operand can be another `CompoundModel` that has already been processed into a coordinate matrix, but `_cstack` incorrectly hardcodes its structure for that case.\n\nTo fix this, `_cstack` should check if the `right` operand is already a `Model` instance and call `_coord_matrix` if so, or use the matrix directly if it's already an array, matching the logic used for the `left` operand.\n\n### astropy/modeling/separable.py\n<<<<<<< SEARCH\n    if isinstance(right, Model):\n        cright = _coord_matrix(right, 'right', noutp)\n    else:\n        cright = np.zeros((noutp, right.shape[1]))\n        cright[-right.shape[0]:, -right.shape[1]:] = 1\n\n    return np.hstack([cleft, cright])\n=======\n    if isinstance(right, Model):\n        cright = _coord_matrix(right, 'right', noutp)\n    else:\n        cright = np.zeros((noutp, right.shape[1]))\n        cright[-right.shape[0]:, -right.shape[1]:] = right\n\n    return np.hstack([cleft, cright])\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  }
+ ],
+ "chosen": 4,
+ "confidence": "high",
+ "reason": "breaks no existing test; passes the test written from the issue",
+ "patch": "diff --git a/astropy/modeling/separable.py b/astropy/modeling/separable.py\n--- a/astropy/modeling/separable.py\n+++ b/astropy/modeling/separable.py\n@@ -242,7 +242,7 @@\n         cright = _coord_matrix(right, 'right', noutp)\n     else:\n         cright = np.zeros((noutp, right.shape[1]))\n-        cright[-right.shape[0]:, -right.shape[1]:] = 1\n+        cright[-right.shape[0]:, -right.shape[1]:] = right\n \n     return np.hstack([cleft, cright])\n \n",
+ "notes": [],
+ "model_calls": 7,
+ "input_tokens": 109230,
+ "output_tokens": 3170,
+ "seconds": 190.0,
+ "complete": true,
+ "engine": "137e142",
+ "official": null
+}

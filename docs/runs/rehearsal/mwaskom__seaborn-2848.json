@@ -1,0 +1,213 @@
+{
+ "instance_id": "mwaskom__seaborn-2848",
+ "model": "gemini:gemini-3.5-flash-lite + gemini:gemini-3.1-flash-lite",
+ "config": {
+  "candidates": 5,
+  "files_considered": 15,
+  "files_used": 3,
+  "edit_retries": 1,
+  "test_files": 4,
+  "issue_test_tries": 2,
+  "second_attempts": 1,
+  "baseline_runs": 2,
+  "num_ctx": 65536,
+  "max_tokens": 16384,
+  "temperature": 0.8
+ },
+ "ranked_files": [
+  "seaborn/_oldcore.py",
+  "seaborn/axisgrid.py",
+  "seaborn/categorical.py",
+  "seaborn/utils.py",
+  "seaborn/_core/plot.py",
+  "seaborn/matrix.py",
+  "seaborn/palettes.py",
+  "seaborn/_core/data.py",
+  "seaborn/distributions.py",
+  "seaborn/regression.py"
+ ],
+ "picked": [
+  "seaborn/_oldcore.py::VectorPlotter.comp_data",
+  "seaborn/axisgrid.py::PairGrid._plot_bivariate_iter_hue",
+  "seaborn/axisgrid.py::PairGrid._map_diag_iter_hue",
+  "seaborn/_oldcore.py::HueMapping.categorical_mapping"
+ ],
+ "test_files": [
+  "tests/test_utils.py",
+  "tests/test_axisgrid.py",
+  "tests/test_categorical.py",
+  "tests/_core/test_plot.py"
+ ],
+ "issue_test": "import pytest\nimport pandas as pd\nimport seaborn as sns\nimport matplotlib.pyplot as plt\n\ndef test_pairplot_hue_order_subset():\n    \"\"\"\n    Test that pairplot works when hue_order is a subset of the hue values.\n    This reproduces the issue where passing a subset of hue values caused\n    a TypeError in seaborn 0.11.1.\n    \"\"\"\n    iris = sns.load_dataset(\"iris\")\n    \n    # The iris dataset has three species: setosa, versicolor, virginica.\n    # We want to plot only two of them.\n    hue_subset = [\"setosa\", \"versicolor\"]\n    \n    # This should not raise a TypeError\n    try:\n        g = sns.pairplot(iris, hue=\"species\", hue_order=hue_subset)\n    except TypeError as e:\n        pytest.fail(f\"pairplot failed with hue_order subset: {e}\")\n    \n    # Verify that the resulting PairGrid only contains the requested hue levels\n    # in its internal hue_names or legend data\n    assert set(g.hue_names) == set(hue_subset)\n    \n    plt.close(\"all\")\n",
+ "candidates": [
+  {
+   "index": 0,
+   "style": "minimal",
+   "files_shown": [
+    "seaborn/_oldcore.py",
+    "seaborn/axisgrid.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/seaborn/_oldcore.py b/seaborn/_oldcore.py\n--- a/seaborn/_oldcore.py\n+++ b/seaborn/_oldcore.py\n@@ -92,6 +92,9 @@\n         super().__init__(plotter)\n \n         data = plotter.plot_data.get(\"hue\", pd.Series(dtype=float))\n+\n+        if order is not None:\n+            data = data[data.isin(order)]\n \n         if data.isna().all():\n             if palette is not None:\n",
+   "changed_files": [
+    "seaborn/_oldcore.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "tests/test_patchforge_issue.py::test_pairplot_hue_order_subset"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\ne_order_subset ________________________\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:1346: in do_open\n    h.request(req.get_method(), req.selector, req.data, headers,\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1285: in request\n    self._send_request(method, url, body, headers, encode_chunked)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1331: in _send_request\n    self.endheaders(body, encode_chunked=encode_chunked)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1280: in endheaders\n    self._send_output(message_body, encode_chunked=encode_chunked)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1040: in _send_output\n    self.send(msg)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:980: in send\n    self.connect()\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1447: in connect\n    super().connect()\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:946: in connect\n    self.sock = self._create_connection(\n/opt/miniconda3/envs/testbed/lib/python3.9/socket.py:835: in create_connection\n    for res in getaddrinfo(host, port, 0, SOCK_STREAM):\n/opt/miniconda3/envs/testbed/lib/python3.9/socket.py:966: in getaddrinfo\n    for res in _socket.getaddrinfo(host, port, family, type, proto, flags):\nE   socket.gaierror: [Errno -3] Temporary failure in name resolution\n\nDuring handling of the above exception, another exception occurred:\ntests/test_patchforge_issue.py:12: in test_pairplot_hue_order_subset\n    iris = sns.load_dataset(\"iris\")\nseaborn/utils.py:580: in load_dataset\n    if name not in get_dataset_names():\nseaborn/utils.py:506: in get_dataset_names\n    with urlopen(url) as resp:\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:214: in urlopen\n    return opener.open(url, data, timeout)\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:517: in open\n    response = self._open(req, data)\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:534: in _open\n    result = self._call_chain(self.handle_open, protocol, protocol +\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:494: in _call_chain\n    result = func(*args)\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:1389: in https_open\n    return self.do_open(http.client.HTTPSConnection, req,\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:1349: in do_open\n    raise URLError(err)\nE   urllib.error.URLError: <urlopen error [Errno -3] Temporary failure in name resolution>",
+   "revises": null,
+   "replies": [
+    "The issue is caused by `HueMapping` attempting to perform operations (like `isna()`) on the entire `hue` column, which fails when `hue_order` is used to subset the data and the resulting data contains values not present in the subset. The fix is to filter the `hue` data to only include values present in the `hue_order` (if provided) before performing these operations.\n\n### seaborn/_oldcore.py\n<<<<<<< SEARCH\n        data = plotter.plot_data.get(\"hue\", pd.Series(dtype=float))\n\n        if data.isna().all():\n=======\n        data = plotter.plot_data.get(\"hue\", pd.Series(dtype=float))\n\n        if order is not None:\n            data = data[data.isin(order)]\n\n        if data.isna().all():\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 1,
+   "style": "standard",
+   "files_shown": [
+    "seaborn/_oldcore.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/seaborn/_oldcore.py b/seaborn/_oldcore.py\n--- a/seaborn/_oldcore.py\n+++ b/seaborn/_oldcore.py\n@@ -111,6 +111,8 @@\n \n             if map_type == \"numeric\":\n \n+                if order is not None:\n+                    data = data[data.isin(order)]\n                 data = pd.to_numeric(data)\n                 levels, lookup_table, norm, cmap = self.numeric_mapping(\n                     data, palette, norm,\n",
+   "changed_files": [
+    "seaborn/_oldcore.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "tests/test_patchforge_issue.py::test_pairplot_hue_order_subset"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\ne_order_subset ________________________\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:1346: in do_open\n    h.request(req.get_method(), req.selector, req.data, headers,\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1285: in request\n    self._send_request(method, url, body, headers, encode_chunked)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1331: in _send_request\n    self.endheaders(body, encode_chunked=encode_chunked)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1280: in endheaders\n    self._send_output(message_body, encode_chunked=encode_chunked)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1040: in _send_output\n    self.send(msg)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:980: in send\n    self.connect()\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1447: in connect\n    super().connect()\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:946: in connect\n    self.sock = self._create_connection(\n/opt/miniconda3/envs/testbed/lib/python3.9/socket.py:835: in create_connection\n    for res in getaddrinfo(host, port, 0, SOCK_STREAM):\n/opt/miniconda3/envs/testbed/lib/python3.9/socket.py:966: in getaddrinfo\n    for res in _socket.getaddrinfo(host, port, family, type, proto, flags):\nE   socket.gaierror: [Errno -3] Temporary failure in name resolution\n\nDuring handling of the above exception, another exception occurred:\ntests/test_patchforge_issue.py:12: in test_pairplot_hue_order_subset\n    iris = sns.load_dataset(\"iris\")\nseaborn/utils.py:580: in load_dataset\n    if name not in get_dataset_names():\nseaborn/utils.py:506: in get_dataset_names\n    with urlopen(url) as resp:\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:214: in urlopen\n    return opener.open(url, data, timeout)\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:517: in open\n    response = self._open(req, data)\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:534: in _open\n    result = self._call_chain(self.handle_open, protocol, protocol +\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:494: in _call_chain\n    result = func(*args)\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:1389: in https_open\n    return self.do_open(http.client.HTTPSConnection, req,\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:1349: in do_open\n    raise URLError(err)\nE   urllib.error.URLError: <urlopen error [Errno -3] Temporary failure in name resolution>",
+   "revises": null,
+   "replies": [
+    "The issue is caused by `HueMapping` in `seaborn/_oldcore.py`, which attempts to perform `pd.to_numeric` on the hue data when `map_type == \"numeric\"`. When a subset of the data is provided via `hue_order`, the code does not correctly handle values in the `hue` column that are not in the `hue_order` (which are essentially being treated as missing or invalid for the requested mapping), leading to errors when `numpy` functions like `isnan` are called on non-numeric or incompatible types.\n\nTo fix this, we ensure that the hue data is filtered against the `hue_order` before mapping occurs.\n\n### seaborn/_oldcore.py\n<<<<<<< SEARCH\n            if map_type == \"numeric\":\n\n                data = pd.to_numeric(data)\n                levels, lookup_table, norm, cmap = self.numeric_mapping(\n                    data, palette, norm,\n                )\n=======\n            if map_type == \"numeric\":\n\n                if order is not None:\n                    data = data[data.isin(order)]\n                data = pd.to_numeric(data)\n                levels, lookup_table, norm, cmap = self.numeric_mapping(\n                    data, palette, norm,\n                )\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 2,
+   "style": "thorough",
+   "files_shown": [
+    "seaborn/_oldcore.py",
+    "seaborn/axisgrid.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/seaborn/_oldcore.py b/seaborn/_oldcore.py\n--- a/seaborn/_oldcore.py\n+++ b/seaborn/_oldcore.py\n@@ -149,6 +149,11 @@\n             # Use a value that's in the original data vector\n             value = self.lookup_table[key]\n         except KeyError:\n+            # If the mapping is categorical and the key is not in the table,\n+            # return a transparent color for points not in `hue_order`.\n+            if self.map_type == \"categorical\":\n+                return (0, 0, 0, 0)\n+\n             # Use the colormap to interpolate between existing datapoints\n             # (e.g. in the context of making a continuous legend)\n             try:\n",
+   "changed_files": [
+    "seaborn/_oldcore.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "tests/test_patchforge_issue.py::test_pairplot_hue_order_subset"
+   ],
+   "votes": 3,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\ne_order_subset ________________________\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:1346: in do_open\n    h.request(req.get_method(), req.selector, req.data, headers,\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1285: in request\n    self._send_request(method, url, body, headers, encode_chunked)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1331: in _send_request\n    self.endheaders(body, encode_chunked=encode_chunked)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1280: in endheaders\n    self._send_output(message_body, encode_chunked=encode_chunked)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1040: in _send_output\n    self.send(msg)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:980: in send\n    self.connect()\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1447: in connect\n    super().connect()\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:946: in connect\n    self.sock = self._create_connection(\n/opt/miniconda3/envs/testbed/lib/python3.9/socket.py:835: in create_connection\n    for res in getaddrinfo(host, port, 0, SOCK_STREAM):\n/opt/miniconda3/envs/testbed/lib/python3.9/socket.py:966: in getaddrinfo\n    for res in _socket.getaddrinfo(host, port, family, type, proto, flags):\nE   socket.gaierror: [Errno -3] Temporary failure in name resolution\n\nDuring handling of the above exception, another exception occurred:\ntests/test_patchforge_issue.py:12: in test_pairplot_hue_order_subset\n    iris = sns.load_dataset(\"iris\")\nseaborn/utils.py:580: in load_dataset\n    if name not in get_dataset_names():\nseaborn/utils.py:506: in get_dataset_names\n    with urlopen(url) as resp:\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:214: in urlopen\n    return opener.open(url, data, timeout)\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:517: in open\n    response = self._open(req, data)\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:534: in _open\n    result = self._call_chain(self.handle_open, protocol, protocol +\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:494: in _call_chain\n    result = func(*args)\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:1389: in https_open\n    return self.do_open(http.client.HTTPSConnection, req,\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:1349: in do_open\n    raise URLError(err)\nE   urllib.error.URLError: <urlopen error [Errno -3] Temporary failure in name resolution>",
+   "revises": null,
+   "replies": [
+    "The bug occurs because the `HueMapping` class in `seaborn/_oldcore.py` attempts to create a lookup table for all values found in the data, even when `hue_order` restricts the categories to a subset. When `hue_order` is a strict subset, the `lookup_table` construction or `_lookup_single` method fails when encountering data points not present in the order list. The desired behavior is for `HueMapping` to handle only the levels provided in `hue_order` (or to implicitly handle excluded levels) and to ensure that points with hue values outside the provided `hue_order` do not cause a `TypeError` during mapping.\n\nThe fix involves modifying `HueMapping.categorical_mapping` to ensure the `lookup_table` only includes the levels specified by the order, and updating `_lookup_single` to handle keys not present in the `lookup_table` gracefully (e.g., by returning a transparent color or ignoring them, restoring the pre-0.11.1 behavior).\n\n### seaborn/_oldcore.py\n<<<<<<< SEARCH\n    def _lookup_single(self, key):\n        \"\"\"Get the color for a single value, using colormap to interpolate.\"\"\"\n        try:\n            # Use a value that's in the original data vector\n            value = self.lookup_table[key]\n        except KeyError:\n            # Use the colormap to interpolate between existing datapoints\n            # (e.g. in the context of making a continuous legend)\n            try:\n                normed = self.norm(key)\n            except TypeError as err:\n                if np.isnan(key):\n                    value = (0, 0, 0, 0)\n                else:\n                    raise err\n            else:\n                if np.ma.is_masked(normed):\n                    normed = np.nan\n                value = self.cmap(normed)\n        return value\n=======\n    def _lookup_single(self, key):\n        \"\"\"Get the color for a single value, using colormap to interpolate.\"\"\"\n        try:\n            # Use a value that's in the original data vector\n            value = self.lookup_table[key]\n        except KeyError:\n            # If the mapping is categorical and the key is not in the table,\n            # return a transparent color for points not in `hue_order`.\n            if self.map_type == \"categorical\":\n                return (0, 0, 0, 0)\n\n            # Use the colormap to interpolate between existing datapoints\n            # (e.g. in the context of making a continuous legend)\n            try:\n                normed = self.norm(key)\n            except TypeError as err:\n                if np.isnan(key):\n                    value = (0, 0, 0, 0)\n                else:\n                    raise err\n            else:\n                if np.ma.is_masked(normed):\n                    normed = np.nan\n                value = self.cmap(normed)\n        return value\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 3,
+   "style": "minimal",
+   "files_shown": [
+    "seaborn/axisgrid.py",
+    "seaborn/_oldcore.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/seaborn/_oldcore.py b/seaborn/_oldcore.py\n--- a/seaborn/_oldcore.py\n+++ b/seaborn/_oldcore.py\n@@ -154,7 +154,7 @@\n             try:\n                 normed = self.norm(key)\n             except TypeError as err:\n-                if np.isnan(key):\n+                if isinstance(key, Number) and np.isnan(key):\n                     value = (0, 0, 0, 0)\n                 else:\n                     raise err\n",
+   "changed_files": [
+    "seaborn/_oldcore.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "tests/test_patchforge_issue.py::test_pairplot_hue_order_subset"
+   ],
+   "votes": 1,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\ne_order_subset ________________________\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:1346: in do_open\n    h.request(req.get_method(), req.selector, req.data, headers,\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1285: in request\n    self._send_request(method, url, body, headers, encode_chunked)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1331: in _send_request\n    self.endheaders(body, encode_chunked=encode_chunked)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1280: in endheaders\n    self._send_output(message_body, encode_chunked=encode_chunked)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1040: in _send_output\n    self.send(msg)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:980: in send\n    self.connect()\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1447: in connect\n    super().connect()\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:946: in connect\n    self.sock = self._create_connection(\n/opt/miniconda3/envs/testbed/lib/python3.9/socket.py:835: in create_connection\n    for res in getaddrinfo(host, port, 0, SOCK_STREAM):\n/opt/miniconda3/envs/testbed/lib/python3.9/socket.py:966: in getaddrinfo\n    for res in _socket.getaddrinfo(host, port, family, type, proto, flags):\nE   socket.gaierror: [Errno -3] Temporary failure in name resolution\n\nDuring handling of the above exception, another exception occurred:\ntests/test_patchforge_issue.py:12: in test_pairplot_hue_order_subset\n    iris = sns.load_dataset(\"iris\")\nseaborn/utils.py:580: in load_dataset\n    if name not in get_dataset_names():\nseaborn/utils.py:506: in get_dataset_names\n    with urlopen(url) as resp:\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:214: in urlopen\n    return opener.open(url, data, timeout)\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:517: in open\n    response = self._open(req, data)\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:534: in _open\n    result = self._call_chain(self.handle_open, protocol, protocol +\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:494: in _call_chain\n    result = func(*args)\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:1389: in https_open\n    return self.do_open(http.client.HTTPSConnection, req,\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:1349: in do_open\n    raise URLError(err)\nE   urllib.error.URLError: <urlopen error [Errno -3] Temporary failure in name resolution>",
+   "revises": null,
+   "replies": [
+    "The issue is caused by the `HueMapping` class in `seaborn/_oldcore.py` attempting to call `np.isnan(key)` on a key that might be a string (e.g., a categorical level), which triggers a `TypeError` because `np.isnan` is not supported for string types. The library should check if the key is numeric before calling `np.isnan`.\n\n### seaborn/_oldcore.py\n<<<<<<< SEARCH\n            except TypeError as err:\n                if np.isnan(key):\n                    value = (0, 0, 0, 0)\n                else:\n                    raise err\n=======\n            except TypeError as err:\n                if isinstance(key, Number) and np.isnan(key):\n                    value = (0, 0, 0, 0)\n                else:\n                    raise err\n>>>>>>> REPLACE"
+   ],
+   "officially_right": false
+  },
+  {
+   "index": 4,
+   "style": "standard",
+   "files_shown": [
+    "seaborn/categorical.py",
+    "seaborn/_oldcore.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/seaborn/_oldcore.py b/seaborn/_oldcore.py\n--- a/seaborn/_oldcore.py\n+++ b/seaborn/_oldcore.py\n@@ -149,8 +149,12 @@\n             # Use a value that's in the original data vector\n             value = self.lookup_table[key]\n         except KeyError:\n-            # Use the colormap to interpolate between existing datapoints\n-            # (e.g. in the context of making a continuous legend)\n+            # If the key is missing from the lookup table, return transparent\n+            # (e.g. because it was excluded from the hue_order)\n+            if self.map_type == \"categorical\":\n+                return (0, 0, 0, 0)\n+\n+            # Otherwise, try to use the colormap to interpolate\n             try:\n                 normed = self.norm(key)\n             except TypeError as err:\n",
+   "changed_files": [
+    "seaborn/_oldcore.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "tests/test_patchforge_issue.py::test_pairplot_hue_order_subset"
+   ],
+   "votes": 3,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\ne_order_subset ________________________\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:1346: in do_open\n    h.request(req.get_method(), req.selector, req.data, headers,\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1285: in request\n    self._send_request(method, url, body, headers, encode_chunked)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1331: in _send_request\n    self.endheaders(body, encode_chunked=encode_chunked)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1280: in endheaders\n    self._send_output(message_body, encode_chunked=encode_chunked)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1040: in _send_output\n    self.send(msg)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:980: in send\n    self.connect()\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1447: in connect\n    super().connect()\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:946: in connect\n    self.sock = self._create_connection(\n/opt/miniconda3/envs/testbed/lib/python3.9/socket.py:835: in create_connection\n    for res in getaddrinfo(host, port, 0, SOCK_STREAM):\n/opt/miniconda3/envs/testbed/lib/python3.9/socket.py:966: in getaddrinfo\n    for res in _socket.getaddrinfo(host, port, family, type, proto, flags):\nE   socket.gaierror: [Errno -3] Temporary failure in name resolution\n\nDuring handling of the above exception, another exception occurred:\ntests/test_patchforge_issue.py:12: in test_pairplot_hue_order_subset\n    iris = sns.load_dataset(\"iris\")\nseaborn/utils.py:580: in load_dataset\n    if name not in get_dataset_names():\nseaborn/utils.py:506: in get_dataset_names\n    with urlopen(url) as resp:\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:214: in urlopen\n    return opener.open(url, data, timeout)\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:517: in open\n    response = self._open(req, data)\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:534: in _open\n    result = self._call_chain(self.handle_open, protocol, protocol +\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:494: in _call_chain\n    result = func(*args)\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:1389: in https_open\n    return self.do_open(http.client.HTTPSConnection, req,\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:1349: in do_open\n    raise URLError(err)\nE   urllib.error.URLError: <urlopen error [Errno -3] Temporary failure in name resolution>",
+   "revises": null,
+   "replies": [
+    "The issue occurs because the `HueMapping` class assumes that all unique values present in the `hue` column must exist in the `lookup_table` (which is constructed from the `hue_order`). When `hue_order` is a subset of the actual values, `_lookup_single` tries to look up missing values, fails, and then encounters a `TypeError` when checking `np.isnan(key)` on non-numeric types.\n\nTo fix this, we should modify `_lookup_single` in `seaborn/_oldcore.py` to handle `KeyError` more gracefully by returning a transparent color `(0, 0, 0, 0)` for any data value not explicitly included in the `hue_order` (and thus missing from the `lookup_table`).\n\n### seaborn/_oldcore.py\n<<<<<<< SEARCH\n    def _lookup_single(self, key):\n        \"\"\"Get the color for a single value, using colormap to interpolate.\"\"\"\n        try:\n            # Use a value that's in the original data vector\n            value = self.lookup_table[key]\n        except KeyError:\n            # Use the colormap to interpolate between existing datapoints\n            # (e.g. in the context of making a continuous legend)\n            try:\n                normed = self.norm(key)\n            except TypeError as err:\n                if np.isnan(key):\n                    value = (0, 0, 0, 0)\n                else:\n                    raise err\n            else:\n                if np.ma.is_masked(normed):\n                    normed = np.nan\n                value = self.cmap(normed)\n        return value\n=======\n    def _lookup_single(self, key):\n        \"\"\"Get the color for a single value, using colormap to interpolate.\"\"\"\n        try:\n            # Use a value that's in the original data vector\n            value = self.lookup_table[key]\n        except KeyError:\n            # If the key is missing from the lookup table, return transparent\n            # (e.g. because it was excluded from the hue_order)\n            if self.map_type == \"categorical\":\n                return (0, 0, 0, 0)\n\n            # Otherwise, try to use the colormap to interpolate\n            try:\n                normed = self.norm(key)\n            except TypeError as err:\n                if np.isnan(key):\n                    value = (0, 0, 0, 0)\n                else:\n                    raise err\n            else:\n                if np.ma.is_masked(normed):\n                    normed = np.nan\n                value = self.cmap(normed)\n        return value\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  },
+  {
+   "index": 5,
+   "style": "thorough",
+   "files_shown": [
+    "seaborn/_oldcore.py",
+    "seaborn/axisgrid.py"
+   ],
+   "model": "gemini:gemini-3.1-flash-lite",
+   "diff": "diff --git a/seaborn/_oldcore.py b/seaborn/_oldcore.py\n--- a/seaborn/_oldcore.py\n+++ b/seaborn/_oldcore.py\n@@ -149,6 +149,11 @@\n             # Use a value that's in the original data vector\n             value = self.lookup_table[key]\n         except KeyError:\n+            # If the mapping is categorical and the key is not in the table,\n+            # return a transparent color for points not in `hue_order`.\n+            if self.map_type == \"categorical\":\n+                return (0, 0, 0, 0)\n+\n             # Use the colormap to interpolate between existing datapoints\n             # (e.g. in the context of making a continuous legend)\n             try:\n",
+   "changed_files": [
+    "seaborn/_oldcore.py"
+   ],
+   "error": "",
+   "broken_tests": [],
+   "fixes_issue": false,
+   "issue_failures": [
+    "tests/test_patchforge_issue.py::test_pairplot_hue_order_subset"
+   ],
+   "votes": 3,
+   "feedback": "A test written from the issue still fails. Ignore it only if it demands something the issue does not ask for:\n\ne_order_subset ________________________\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:1346: in do_open\n    h.request(req.get_method(), req.selector, req.data, headers,\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1285: in request\n    self._send_request(method, url, body, headers, encode_chunked)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1331: in _send_request\n    self.endheaders(body, encode_chunked=encode_chunked)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1280: in endheaders\n    self._send_output(message_body, encode_chunked=encode_chunked)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1040: in _send_output\n    self.send(msg)\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:980: in send\n    self.connect()\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:1447: in connect\n    super().connect()\n/opt/miniconda3/envs/testbed/lib/python3.9/http/client.py:946: in connect\n    self.sock = self._create_connection(\n/opt/miniconda3/envs/testbed/lib/python3.9/socket.py:835: in create_connection\n    for res in getaddrinfo(host, port, 0, SOCK_STREAM):\n/opt/miniconda3/envs/testbed/lib/python3.9/socket.py:966: in getaddrinfo\n    for res in _socket.getaddrinfo(host, port, family, type, proto, flags):\nE   socket.gaierror: [Errno -3] Temporary failure in name resolution\n\nDuring handling of the above exception, another exception occurred:\ntests/test_patchforge_issue.py:12: in test_pairplot_hue_order_subset\n    iris = sns.load_dataset(\"iris\")\nseaborn/utils.py:580: in load_dataset\n    if name not in get_dataset_names():\nseaborn/utils.py:506: in get_dataset_names\n    with urlopen(url) as resp:\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:214: in urlopen\n    return opener.open(url, data, timeout)\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:517: in open\n    response = self._open(req, data)\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:534: in _open\n    result = self._call_chain(self.handle_open, protocol, protocol +\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:494: in _call_chain\n    result = func(*args)\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:1389: in https_open\n    return self.do_open(http.client.HTTPSConnection, req,\n/opt/miniconda3/envs/testbed/lib/python3.9/urllib/request.py:1349: in do_open\n    raise URLError(err)\nE   urllib.error.URLError: <urlopen error [Errno -3] Temporary failure in name resolution>",
+   "revises": 2,
+   "replies": [
+    "The previous fix only handled the `TypeError` in `_lookup_single` by returning a transparent color for categorical data. However, the `TypeError` reported in the issue (`ufunc 'isnan' not supported for the input types`) occurs within the `norm(key)` call when `key` is a categorical string (e.g., \"virginica\"), which cannot be cast to a float for normalization. The fix must catch the `TypeError` occurring in the `norm(key)` call within the `except KeyError` block, not just after it.\n\n### seaborn/_oldcore.py\n<<<<<<< SEARCH\n        except KeyError:\n            # Use the colormap to interpolate between existing datapoints\n            # (e.g. in the context of making a continuous legend)\n            try:\n                normed = self.norm(key)\n            except TypeError as err:\n                if np.isnan(key):\n                    value = (0, 0, 0, 0)\n                else:\n                    raise err\n            else:\n                if np.ma.is_masked(normed):\n                    normed = np.nan\n                value = self.cmap(normed)\n        return value\n=======\n        except KeyError:\n            # If the mapping is categorical and the key is not in the table,\n            # return a transparent color for points not in `hue_order`.\n            if self.map_type == \"categorical\":\n                return (0, 0, 0, 0)\n\n            # Use the colormap to interpolate between existing datapoints\n            # (e.g. in the context of making a continuous legend)\n            try:\n                normed = self.norm(key)\n            except TypeError as err:\n                if np.isnan(key):\n                    value = (0, 0, 0, 0)\n                else:\n                    raise err\n            else:\n                if np.ma.is_masked(normed):\n                    normed = np.nan\n                value = self.cmap(normed)\n        return value\n>>>>>>> REPLACE"
+   ],
+   "officially_right": true
+  }
+ ],
+ "chosen": 0,
+ "confidence": "medium",
+ "reason": "breaks no existing test; a model preferred it to 3 other patches that tests cannot rule out",
+ "patch": "diff --git a/seaborn/_oldcore.py b/seaborn/_oldcore.py\n--- a/seaborn/_oldcore.py\n+++ b/seaborn/_oldcore.py\n@@ -92,6 +92,9 @@\n         super().__init__(plotter)\n \n         data = plotter.plot_data.get(\"hue\", pd.Series(dtype=float))\n+\n+        if order is not None:\n+            data = data[data.isin(order)]\n \n         if data.isna().all():\n             if palette is not None:\n",
+ "notes": [
+  "The corrected test for the issue does not show the bug; keeping the first one."
+ ],
+ "model_calls": 10,
+ "input_tokens": 211167,
+ "output_tokens": 3273,
+ "seconds": 1776.7,
+ "complete": true,
+ "engine": "137e142",
+ "official": null
+}
