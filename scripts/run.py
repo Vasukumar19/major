@@ -54,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-tests", action="store_true", help="do not run any tests (no Docker needed)")
     parser.add_argument("--score", action="store_true", help="run the official harness once on each final patch")
     parser.add_argument("--remove-images", action="store_true",
-                        help="delete each task's Docker image afterwards (about 2.5 GB each) if this run downloaded it")
+                        help="delete each task's Docker image afterwards (1 to 4 GB each) if this run downloaded it")
     parser.add_argument("--at-once", type=int, default=1, metavar="TASKS",
                         help="work on several tasks at the same time (default: 1; useful when hosted models answer slowly)")
     parser.add_argument("--candidates", type=int, default=Config.candidates)
